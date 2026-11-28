@@ -216,9 +216,12 @@ def main():
         st3, r = http("DELETE", f"/api/events/{ev['id']}")
         check("deletes", (st, st2, st3) == (200, 200, 200), (st, st2, st3))
         # edit keeps the masked password, then delete removes the HA entities
-        st, r = http("POST", "/api/cameras", json.dumps(dict(cams["garden"], name="Gate")).encode())
+        st, r = http("POST", "/api/cameras", json.dumps(dict(cams["garden"], name="Gate",
+                     url=cams["garden"]["url"].replace("basic.jpg", "basic2.jpg"))).encode())
         st2, img = http("GET", "/api/live.jpg?cam=garden")
-        check("edit with the masked URL keeps the password", st == 200 and st2 == 200, (st, st2))
+        saved = json.loads((TMP / "data" / "cameras.json").read_text())[0]["url"]
+        check("edit with the masked URL keeps the password, takes the new path",
+              st == 200 and st2 == 200 and saved.endswith(f"admin:p%40ss@127.0.0.1:{CAM}/basic2.jpg"), (st, st2, saved))
 
         # restart: data survives
         app.terminate(); app.wait()

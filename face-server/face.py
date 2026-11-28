@@ -436,8 +436,11 @@ class Cameras:
             if d.get("token") is False:
                 token = ""
             url = str(d.get("url", "")).strip()
-            if old and "***@" in url:                        # the page shows the URL masked
-                url = old.url
+            if "***@" in url:                                # the page shows the password as ***
+                m = re.search(r"//[^/:@]*:([^/@]*)@", old.url) if old else None
+                if not m:
+                    raise ValueError("type the password into the URL again")
+                url = re.sub(r"(//[^/:@]*:)\*\*\*@", lambda x: x.group(1) + m.group(1) + "@", url, count=1)
             trig = d.get("triggers", [])
             if isinstance(trig, str):
                 trig = trig.split(",")
