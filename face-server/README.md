@@ -69,7 +69,7 @@ Z dosky sa ukladajú len výrezy tvárí (112 × 112), odtlačky a posledné zaz
 
 ## Živý náhľad
 
-Na stránke klikni pri **Live** na **Show**. Obraz z dosky sa obnovuje zhruba dvakrát za sekundu a tváre sú orámované: zelená = známa osoba (meno a skóre), červená = neznáma. Hodí sa na nastavenie kamery a na overenie, či ťa spozná, ešte pred prvým zazvonením. Kým je náhľad otvorený, doska posiela snímky, a keď ho zavrieš alebo prepneš kartu, prestane. Viac divákov naraz dostane ten istý snímok (`LIVE_MIN_GAP`, predvolene 0,4 s).
+Hore na stránke klikni pri **Live** na **Show**. Obraz z dosky sa obnovuje zhruba dvakrát za sekundu a tváre sú orámované: zelená = známa osoba (meno a skóre), červená = neznáma, sivá = tvár je menšia ako `MIN_FACE` (podíď bližšie); pod obrazom je počet nájdených tvárí. Hodí sa na nastavenie kamery a na overenie, či ťa spozná, ešte pred prvým zazvonením. Kým je náhľad otvorený, doska posiela snímky, a keď ho zavrieš alebo prepneš kartu, prestane. Viac divákov naraz dostane ten istý snímok (`LIVE_MIN_GAP`, predvolene 0,4 s).
 
 ## Home Assistant
 

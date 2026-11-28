@@ -86,8 +86,9 @@ class Engine:
                                              "", (320, 320), Cfg.det_conf, 0.3, 50)
         self.rec = cv2.FaceRecognizerSF.create(str(models / "face_recognition_sface_2021dec.onnx"), "")
 
-    def faces(self, img: np.ndarray) -> list[dict]:
-        """All faces >= min_face: box, score, aligned 112x112 crop, normalised feature."""
+    def faces(self, img: np.ndarray, keep_small: bool = False) -> list[dict]:
+        """All faces >= min_face: box, score, aligned 112x112 crop, normalised feature.
+        keep_small: also the smaller ones, marked "small" (no feature) - for the live view."""
         h, w = img.shape[:2]
         out = []
         with self.lock:
@@ -96,7 +97,12 @@ class Engine:
             if found is None:
                 return out
             for f in found:
-                if not np.isfinite(f).all() or min(f[2], f[3]) < Cfg.min_face:
+                if not np.isfinite(f).all():
+                    continue
+                if min(f[2], f[3]) < Cfg.min_face:
+                    if keep_small:
+                        out.append({"box": [int(v) for v in f[:4]], "det": float(f[14]), "small": True,
+                                    "name": None, "score": 0.0})
                     continue
                 crop = self.rec.alignCrop(img, f)
                 feat = self.rec.feature(crop).reshape(-1).astype(np.float32)
@@ -282,6 +288,7 @@ class Service:
         self.live_lock = threading.Lock()
         self.live_at = 0.0
         self.live_jpg = b""
+        self.live_info = ""
         threading.Thread(target=self._worker, name="recognize", daemon=True).start()
 
     def trigger(self, why: str) -> bool:
@@ -358,21 +365,31 @@ class Service:
             self.publish(ev, shown)
             return ev
 
-    def live(self) -> bytes:
-        """Live view for the web page: a fresh camera frame with the faces marked.
-        Shared by all viewers: a frame younger than LIVE_MIN_GAP is reused."""
+    def live(self) -> tuple[bytes, str]:
+        """Live view for the web page: a fresh camera frame with the faces marked, plus a short
+        text for the page (faces found, too small, upside down?). Shared by all viewers:
+        a frame younger than LIVE_MIN_GAP is reused."""
         with self.live_lock:
             if time.time() - self.live_at < Cfg.live_gap and self.live_jpg:
-                return self.live_jpg
+                return self.live_jpg, self.live_info
             frame = fetch_frame()
-            faces = self.engine.faces(frame)
+            faces = self.engine.faces(frame, keep_small=True)
             for f in faces:
-                f["name"], f["score"] = self.store.match(f["feat"])
+                if not f.get("small"):
+                    f["name"], f["score"] = self.store.match(f["feat"])
+            big = [f for f in faces if not f.get("small")]
+            small = [f for f in faces if f.get("small")]
+            info = (f"{frame.shape[1]}x{frame.shape[0]}, faces: {len(big)}"
+                    + (" (" + ", ".join(ascii_text(f["name"]) if f["name"] else "unknown" for f in big) + ")" if big else ""))
+            if small:
+                info += f"; {len(small)} too small (< {Cfg.min_face} px, come closer)"
+            if not faces and self.engine.faces(cv2.rotate(frame, cv2.ROTATE_180), keep_small=True):
+                info += "; a face is there UPSIDE DOWN - turn the picture over on the board (cam flip / web camera page)"
             img = self.draw(frame, faces)
             if img.shape[1] > 960:
                 img = cv2.resize(img, (960, img.shape[0] * 960 // img.shape[1]), interpolation=cv2.INTER_AREA)
-            self.live_jpg, self.live_at = jpeg(img, 75), time.time()
-            return self.live_jpg
+            self.live_jpg, self.live_info, self.live_at = jpeg(img, 75), info, time.time()
+            return self.live_jpg, info
 
     @staticmethod
     def draw(frame: np.ndarray, faces: list[dict]) -> np.ndarray:
@@ -380,9 +397,10 @@ class Service:
         th = max(1, img.shape[1] // 400)
         for f in faces:
             x, y, w, h = f["box"]
-            col = (60, 200, 60) if f["name"] else (40, 40, 230)
+            col = (150, 150, 150) if f.get("small") else (60, 200, 60) if f["name"] else (40, 40, 230)
             cv2.rectangle(img, (x, y), (x + w, y + h), col, 2 * th)
-            label = f"{ascii_text(f['name'])} {f['score']:.2f}" if f["name"] else f"? {f['score']:.2f}"
+            label = (f"small {min(w, h)}px" if f.get("small") else
+                     f"{ascii_text(f['name'])} {f['score']:.2f}" if f["name"] else f"? {f['score']:.2f}")
             sc = 0.5 * th
             (tw, tht), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, sc, th)
             y0 = max(tht + 4, y - 4)
@@ -591,7 +609,8 @@ class Web(BaseHTTPRequestHandler):
                     sid = st.assign(p[2], int(b.get("face", 0)), b.get("name", ""))
                     return self.json({"ok": True, "sample": sid})
             if method == "GET" and p == ["api", "live.jpg"]:
-                return self.send(200, s.live(), "image/jpeg")
+                jpg, info = s.live()
+                return self.send(200, jpg, "image/jpeg", {"X-Faces": info})
             if method == "GET" and p == ["healthz"]:
                 return self.json({"ok": True})
             return self.err(404, "not found")
