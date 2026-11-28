@@ -1,0 +1,25 @@
+# Robo Face - Portainer: Stacks -> Add stack -> Repository
+#   URL https://github.com/didi2sk/RoboOS, compose path face-server/docker-compose.yml,
+#   environment variables below (CAMERA_TOKEN, MQTT_*). Or: docker compose up -d --build
+services:
+  robo-face:
+    build: .
+    image: robo-face:latest
+    container_name: robo-face
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT_HOST:-3020}:8080"
+    volumes:
+      - ${DATA_PATH:-/opt/robo-face}:/data
+    environment:
+      CAMERA_URL: ${CAMERA_URL:-}
+      CAMERA_TOKEN: ${CAMERA_TOKEN:-}
+      MQTT_HOST: ${MQTT_HOST:-}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      MQTT_USER: ${MQTT_USER:-}
+      MQTT_PASS: ${MQTT_PASS:-}
+      TRIGGER_TOPICS: ${TRIGGER_TOPICS:-door/gong}
+      THRESHOLD: ${THRESHOLD:-0.40}
+      FRAMES: ${FRAMES:-4}
+      WEB_PASSWORD: ${WEB_PASSWORD:-}
+      TZ: ${TZ:-Europe/Bratislava}
