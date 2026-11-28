@@ -1355,6 +1355,12 @@ cameras:
       fps: 2
 ```
 
+**Kto je pri dverách - `face-server/` (Robo Face)**: jeden Docker kontajner pre server (NUC, stack v Portaineri
+priamo z tohto repozitára): pri `door/gong` vezme pár snímok `/api/camera.jpg`, nájde tváre (YuNet) a ich odtlačky
+(SFace) porovná s ľuďmi naučenými na jeho webe (fotky alebo tváre zo zazvonení); meno pošle cez MQTT s Home Assistant
+discovery (senzor, kamera, tlačidlo). Hľadá priamo tváre, takže funguje aj na zábere zblízka (Frigate potrebuje
+najprv celú postavu `person`). Návod v `face-server/README.md`.
+
 **Náhrada existujúceho zvončeka (0.149)**: rovnaké piny a rovnaké MQTT správy ako starý program, takže v Home
 Assistant netreba nič meniť. Príklad (tlačidlo GPIO8 na GND, LED GPIO18, radar RCWL-0516 GPIO26, topicy `door/gong` a
 `door/move`):

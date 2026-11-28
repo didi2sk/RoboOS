@@ -1,0 +1,85 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Robo Face</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{font-family:system-ui,sans-serif;background:#101418;color:#d0d0d0;margin:0;padding:12px;max-width:1100px}
+h1{color:#55ffff;font-size:1.3em;margin:0 0 6px}h2{color:#8cf;font-size:1.1em;margin:18px 0 8px}
+button,input,select{background:#24303a;color:#e0e0e0;border:1px solid #456;border-radius:6px;padding:7px 11px;font-size:.95em}
+button:hover{background:#2f3f4c}button.big{padding:12px 20px;font-size:1.1em}
+.bar{font-family:monospace;font-size:.85em;color:#9ab;margin:4px 0 10px}
+.ok{color:#6c6}.bad{color:#f66}
+#last{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start}
+#last img{max-width:min(100%,560px);border:1px solid #333;background:#000}
+#who{font-size:1.6em;font-weight:bold}
+.card{background:#182028;border:1px solid #2a3846;border-radius:8px;padding:10px;margin:8px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.thumbs{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.th{position:relative}.th img{width:84px;height:84px;border-radius:6px;border:1px solid #333;display:block}
+.th .x{position:absolute;top:2px;right:2px;padding:0 6px;font-size:.8em;background:#622;border-color:#a44}
+.ev{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start}
+.ev>img{width:220px;border:1px solid #333;border-radius:6px;cursor:pointer}
+.face{display:flex;flex-direction:column;gap:4px;align-items:flex-start}
+.face img{width:96px;height:96px;border-radius:6px;border:2px solid #555}
+.face.known img{border-color:#4a4}.face.unk img{border-color:#a44}
+.small{font-size:.85em;color:#9ab}#msg{color:#ffb060;font-family:monospace;min-height:1.2em}
+a{color:#7cf}
+</style></head><body>
+<h1>Robo Face</h1>
+<div class="bar" id="bar">-</div>
+<div class="row"><button class="big" onclick="recog()">Recognize now</button>
+<label><button onclick="document.getElementById('up').click()">Recognize a photo...</button>
+<input id="up" type="file" accept="image/*" style="display:none" onchange="recogFile(this)"></label></div>
+<div id="msg"></div>
+<div id="last"></div>
+
+<h2>People</h2>
+<div class="row"><input id="newname" placeholder="name"><button onclick="addPerson()">Add person</button></div>
+<div id="people"></div>
+<div class="small">Teach each person 3-10 faces: photos from a phone, "Take from camera" while they stand at the door,
+or best of all the faces from real rings below (pick the name under the face).</div>
+
+<h2>Rings</h2>
+<div id="events"></div>
+<script>
+const $=id=>document.getElementById(id);
+let S={people:[],events:[]};
+function esc(s){return String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');}
+function enc(s){return encodeURIComponent(s);}
+function msg(t){$('msg').textContent=t||'';}
+async function call(m,u,body,type){
+ const o={method:m,headers:{}};if(body!==undefined){o.body=body;o.headers['Content-Type']=type||'application/json';}
+ const r=await fetch(u,o);let j={};try{j=await r.json();}catch(e){}
+ if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j;}
+function who(e){if(e.name=='error')return '<span class="bad">error: '+esc(e.error||'')+'</span>';
+ if(e.name=='none')return 'no face';if(e.name=='unknown')return '<span class="bad">unknown</span>';
+ let t='<span class="ok">'+esc(e.people.join(', '))+'</span>';if(e.unknown)t+=' + '+e.unknown+' unknown';return t;}
+function opts(sel){return '<option value="">teach as...</option>'+S.people.map(p=>'<option'+(p.name==sel?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'<option value="+">new person...</option>';}
+function render(){
+ $('bar').innerHTML='MQTT <span class="'+(S.mqtt?'ok">connected':'bad">off')+'</span> &middot; camera '+(S.camera?'<span class="ok">set</span>':'<span class="bad">not set</span>')+
+  ' &middot; triggers '+esc(S.triggers.join(', '))+' &middot; threshold '+S.threshold+(S.busy?' &middot; <b>recognizing...</b>':'')+(S.error?' &middot; <span class="bad">'+esc(S.error)+'</span>':'');
+ const e=S.events[0];
+ $('last').innerHTML=e?'<img src="/img/events/'+e.id+'/frame.jpg"><div><div id="who">'+who(e)+'</div><div class="small">'+esc(e.time)+' &middot; '+esc(e.trigger)+(e.ms!==undefined?' &middot; '+e.ms+' ms':'')+(e.score?' &middot; score '+e.score:'')+'</div></div>':'<div class="small">no ring yet</div>';
+ $('people').innerHTML=S.people.map(p=>'<div class="card"><div class="row"><b>'+esc(p.name)+'</b><span class="small">'+p.samples.length+' faces</span>'+
+  '<button onclick="pick(\''+esc(p.name)+'\')">Add photos...</button><button onclick="snap(\''+esc(p.name)+'\')">Take from camera</button>'+
+  '<button onclick="delPerson(\''+esc(p.name)+'\')">Delete</button></div><div class="thumbs">'+
+  p.samples.map(s=>'<div class="th"><img src="/img/people/'+enc(p.name)+'/'+s+'"><button class="x" title="remove" onclick="delSample(\''+esc(p.name)+'\',\''+s+'\')">x</button></div>').join('')+'</div></div>').join('')||'<div class="small">nobody yet</div>';
+ $('events').innerHTML=S.events.map(e=>'<div class="card ev"><img src="/img/events/'+e.id+'/frame.jpg" onclick="window.open(this.src)">'+
+  '<div><div>'+who(e)+'</div><div class="small">'+esc(e.time)+' &middot; '+esc(e.trigger)+'</div><div class="thumbs">'+
+  e.faces.map((f,i)=>'<div class="face '+(f.name?'known':'unk')+'"><img src="/img/events/'+e.id+'/face'+i+'.jpg"><span class="small">'+(f.name?esc(f.name):'?')+' '+f.score+'</span>'+
+   (f.taught?'<span class="small ok">taught: '+esc(f.taught)+'</span>':'<select onchange="assign(this,\''+e.id+'\','+i+')">'+opts('')+'</select>')+'</div>').join('')+
+  '</div><button onclick="delEvent(\''+e.id+'\')">Delete</button></div></div>').join('')||'<div class="small">no rings yet</div>';}
+async function load(){try{S=await call('GET','/api/state');render();}catch(e){msg(e.message);}}
+async function recog(){msg('recognizing...');try{await call('POST','/api/recognize');msg('');}catch(e){msg(e.message);}load();}
+async function recogFile(inp){const f=inp.files[0];inp.value='';if(!f)return;msg('recognizing the photo...');
+ try{await call('POST','/api/recognize',f,'application/octet-stream');msg('');}catch(e){msg(e.message);}load();}
+async function addPerson(){const n=$('newname').value.trim();if(!n)return;try{await call('POST','/api/people',JSON.stringify({name:n}));$('newname').value='';}catch(e){msg(e.message);}load();}
+function pick(name){const i=document.createElement('input');i.type='file';i.accept='image/*';i.multiple=true;
+ i.onchange=async()=>{let ok=0,bad=[];for(const f of i.files){try{await call('POST','/api/people/'+enc(name)+'/photo',f,'application/octet-stream');ok++;}catch(e){bad.push(f.name+': '+e.message);}}
+  msg(ok+' added'+(bad.length?'; '+bad.join('; '):''));load();};i.click();}
+async function snap(name){msg('taking a picture...');try{const j=await call('POST','/api/people/'+enc(name)+'/snap');msg('added'+(j.faces>1?' (the biggest of '+j.faces+' faces)':''));}catch(e){msg(e.message);}load();}
+async function delPerson(name){if(!confirm('Delete '+name+' and all their faces?'))return;try{await call('DELETE','/api/people/'+enc(name));}catch(e){msg(e.message);}load();}
+async function delSample(name,s){try{await call('DELETE','/api/people/'+enc(name)+'/'+s);}catch(e){msg(e.message);}load();}
+async function delEvent(id){try{await call('DELETE','/api/events/'+id);}catch(e){msg(e.message);}load();}
+async function assign(sel,id,i){let n=sel.value;if(!n)return;if(n=='+'){n=prompt('Name of the new person');if(!n){sel.value='';return;}}
+ try{await call('POST','/api/events/'+id+'/assign',JSON.stringify({face:i,name:n}));msg('taught: '+n);}catch(e){msg(e.message);}load();}
+load();setInterval(()=>{if(!document.hidden&&document.activeElement.tagName!='SELECT'&&document.activeElement.tagName!='INPUT')load();},4000);
+</script></body></html>

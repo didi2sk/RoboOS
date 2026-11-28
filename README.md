@@ -1368,6 +1368,12 @@ cameras:
       fps: 2
 ```
 
+**Who is at the door - `face-server/` (Robo Face)**: one Docker container for a server (NUC, Portainer stack from
+this repository): on `door/gong` it takes a few `/api/camera.jpg` frames, finds faces (YuNet) and compares their
+fingerprints (SFace) with the people taught on its web page (photos, or faces from past rings); the name goes to MQTT
+with Home Assistant discovery (sensor, camera, button). It looks for faces directly, so a close doorbell view works
+(Frigate needs a whole `person` first). See `face-server/README.md` (Slovak).
+
 **Replacing an existing doorbell (0.149)**: the same pins and the same MQTT messages as an old program, so Home
 Assistant needs no change. Example (button GPIO8 to GND, LED GPIO18, RCWL-0516 radar GPIO26, topics `door/gong` and
 `door/move`):
