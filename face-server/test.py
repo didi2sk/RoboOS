@@ -7,6 +7,7 @@ and a local mosquitto. Usage:
 <picture dir> must hold person_a1.jpg, person_a2.jpg (same person), person_b.jpg (another
 person, alone) and other.jpg (a third person). Needs openssl + mosquitto + mosquitto_sub on PATH.
 """
+import base64
 import json
 import os
 import socket
@@ -43,6 +44,12 @@ class Cam(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path.startswith("/basic"):                # an IP camera with a basic login
+            if self.headers.get("Authorization") != "Basic " + base64.b64encode(b"admin:p@ss").decode():
+                self.send_response(401); self.send_header("WWW-Authenticate", 'Basic realm="cam"'); self.end_headers(); return
+            b = (PICS / "other.jpg").read_bytes()
+            self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+            return
         if self.headers.get("Authorization") != "Bearer " + TOKEN:
             self.send_response(401); self.end_headers(); return
         Cam.hits += 1
@@ -152,6 +159,34 @@ def main():
         subprocess.run(["mosquitto_pub", "-p", str(MQ), "-t", "door/gong", "-m", "x"], check=True)
         subprocess.run(["mosquitto_pub", "-p", str(MQ), "-t", "door/gong", "-m", "x"], check=True)
         time.sleep(3)
+        check("per-camera topics (door)", b"roboface/door/name Druhy" in log and b"homeassistant/sensor/robo_face_door/name/config" in log)
+
+        # a second camera added on the web: http with user:password (basic login)
+        cam2 = {"id": "garden", "name": "Garden gate", "url": f"https://admin:p%40ss@127.0.0.1:{CAM}/basic.jpg",
+                "triggers": "garden/bell, gate/+"}
+        st, r = http("POST", "/api/cameras", json.dumps(cam2).encode())
+        check("add a camera", st == 200 and r["camera"]["url"].startswith("https://admin:***@"), r)
+        st, r = http("POST", "/api/cameras", json.dumps({"id": "door", "url": "http://x/y.jpg"}).encode())
+        check("stack camera cannot be changed on the web", st == 400, r)
+        st, r = http("POST", "/api/cameras", json.dumps({"id": "Bad Id", "url": "http://x/y.jpg"}).encode())
+        check("bad camera id refused", st == 400, r)
+        st, img = http("GET", "/api/live.jpg?cam=garden")
+        check("live view of the second camera (basic login)", st == 200 and img[:2] == b"\xff\xd8", st)
+        time.sleep(1.5)
+        subprocess.run(["mosquitto_pub", "-p", str(MQ), "-t", "gate/side", "-m", "1"], check=True)
+        time.sleep(4)
+        log = (TMP / "mqtt.log").read_bytes()
+        check("wildcard trigger gate/+ -> garden camera", b"roboface/garden/name unknown" in log)
+        check("HA entities of the new camera", b"homeassistant/sensor/robo_face_garden/name/config" in log)
+        st, s = http("GET", "/api/state")
+        gev = [e for e in s["events"] if e.get("camera") == "garden"]
+        check("ring stored with its camera", len(gev) == 1 and gev[0]["camera_name"] == "Garden gate", len(gev))
+        subprocess.run(["mosquitto_pub", "-p", str(MQ), "-t", "roboface/cmd", "-m", "recognize door"], check=True)
+        time.sleep(3)
+        st, s2 = http("GET", "/api/state")
+        check("roboface/cmd recognize <camera>", len(s2["events"]) == len(s["events"]) + 1 and s2["events"][0]["camera"] == "door")
+        cams = {c["id"]: c for c in s2["cameras"]}
+        check("state lists both cameras, no password", set(cams) == {"door", "garden"} and "p@ss" not in json.dumps(s2), list(cams))
 
         # teach from a ring, picture urls, delete
         st, s = http("GET", "/api/state")
@@ -163,7 +198,7 @@ def main():
         st, s = http("GET", "/api/state")
         names = {p["name"]: len(p["samples"]) for p in s["people"]}
         check("people list", names == {"Druhy": 1, "Robo Škola": 1, "Tretí": 1}, names)
-        check("cooldown kept repeated rings out", sum(1 for e in s["events"] if e["trigger"].startswith("mqtt")) <= 2,
+        check("cooldown kept repeated rings out", sum(1 for e in s["events"] if e["trigger"] == "mqtt door/gong") <= 2,
               [e["trigger"] for e in s["events"]])
         h0 = Cam.hits
         st, img = http("GET", "/api/live.jpg")
@@ -180,6 +215,10 @@ def main():
         st2, r = http("DELETE", "/api/people/Druhy")
         st3, r = http("DELETE", f"/api/events/{ev['id']}")
         check("deletes", (st, st2, st3) == (200, 200, 200), (st, st2, st3))
+        # edit keeps the masked password, then delete removes the HA entities
+        st, r = http("POST", "/api/cameras", json.dumps(dict(cams["garden"], name="Gate")).encode())
+        st2, img = http("GET", "/api/live.jpg?cam=garden")
+        check("edit with the masked URL keeps the password", st == 200 and st2 == 200, (st, st2))
 
         # restart: data survives
         app.terminate(); app.wait()
@@ -189,9 +228,14 @@ def main():
             wait_port(WEB)
             st, _ = http("GET", "/api/state")
             check("password -> 401", st == 401, st)
-            import base64
             st, s = http("GET", "/api/state", auth="Basic " + base64.b64encode(b"x:pw").decode())
             check("after restart: 2 people kept", st == 200 and len(s["people"]) == 2, [p["name"] for p in s["people"]])
+            names = {c["id"]: c["name"] for c in s["cameras"]}
+            check("after restart: web camera kept", names == {"door": "Door", "garden": "Gate"}, names)
+            st, r = http("DELETE", "/api/cameras/garden", auth="Basic " + base64.b64encode(b"x:pw").decode())
+            time.sleep(1)
+            log = (TMP / "mqtt.log").read_bytes()
+            check("delete a camera -> HA entities removed", st == 200 and b"homeassistant/sensor/robo_face_garden/name/config (null)" in log, st)
         finally:
             app2.terminate(); app2.wait()
     finally:

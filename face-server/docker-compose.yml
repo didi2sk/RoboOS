@@ -19,6 +19,8 @@ services:
       MQTT_USER: ${MQTT_USER:-}
       MQTT_PASS: ${MQTT_PASS:-}
       TRIGGER_TOPICS: ${TRIGGER_TOPICS:-door/gong}
+      # more cameras (or add them on the web page): id|url|token|topics|name;...
+      CAMERAS: ${CAMERAS:-}
       THRESHOLD: ${THRESHOLD:-0.40}
       FRAMES: ${FRAMES:-4}
       WEB_PASSWORD: ${WEB_PASSWORD:-}
