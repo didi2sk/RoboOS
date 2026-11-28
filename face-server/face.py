@@ -2,7 +2,8 @@
 """Robo Face - face recognition for the RoboOS doorbell.
 
 On a ring (MQTT trigger topic, the web button or POST /api/recognize) it takes a few
-JPEG frames from the board (/api/camera.jpg with the API token), finds faces with YuNet,
+frames from that camera (a RoboOS board /api/camera.jpg with the API token, any http(s)
+snapshot URL with user:pass, or an RTSP stream), finds faces with YuNet,
 turns each face into a 128-value fingerprint with SFace and compares it with the people
 you taught it. The answer goes to MQTT (Home Assistant discovery: sensor + camera +
 button) and to the web page, where you also teach it (photos, or faces from past rings).
@@ -18,7 +19,6 @@ import hmac
 import json
 import logging
 import os
-import queue
 import re
 import shutil
 import ssl
@@ -51,8 +51,6 @@ def env_f(name: str, default: float) -> float:
 class Cfg:
     data = Path(env("DATA_DIR", "/data"))
     models = Path(env("MODEL_DIR", "/models"))
-    camera_url = env("CAMERA_URL")                  # https://<board>/api/camera.jpg
-    camera_token = env("CAMERA_TOKEN")
     camera_verify = env("CAMERA_VERIFY", "0") == "1"   # the board's certificate is self-signed
     frames = int(env_f("FRAMES", 4))                # frames per ring
     frame_gap = env_f("FRAME_GAP", 0.5)             # seconds between frames
@@ -65,13 +63,13 @@ class Cfg:
     mqtt_port = int(env_f("MQTT_PORT", 1883))
     mqtt_user = env("MQTT_USER")
     mqtt_pass = env("MQTT_PASS")
-    triggers = [t.strip() for t in env("TRIGGER_TOPICS", "door/gong").split(",") if t.strip()]
     base = env("MQTT_BASE", "roboface").strip("/")
     discovery = env("HA_DISCOVERY", "homeassistant").strip("/")   # empty = off
     web_port = int(env_f("WEB_PORT", 8080))
     web_password = env("WEB_PASSWORD")
     cooldown = env_f("COOLDOWN", 5.0)               # triggers closer than this are ignored
     live_gap = env_f("LIVE_MIN_GAP", 0.4)           # live view: at most one camera frame per this
+    rtsp_idle = env_f("RTSP_IDLE", 20.0)             # an RTSP stream is closed after this many s unused
 
 
 # ---------------------------------------------------------------------------------------
@@ -245,31 +243,223 @@ class Store:
 
 
 # ---------------------------------------------------------------------------------------
-# camera
+# cameras
 
-def fetch_frame(url: str | None = None) -> np.ndarray:
-    url = url or Cfg.camera_url
-    if not url:
-        raise RuntimeError("CAMERA_URL is not set")
-    req = urllib.request.Request(url, headers={"User-Agent": "robo-face"})
-    if Cfg.camera_token:
-        req.add_header("Authorization", "Bearer " + Cfg.camera_token)
-    ctx = None
-    if url.startswith("https:") and not Cfg.camera_verify:
+os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp|stimeout;5000000")
+CAM_ID = re.compile(r"^[a-z0-9_-]{1,24}$")
+
+
+def mask_url(url: str) -> str:
+    """The URL without a password (user:pass@ -> user:***@) - safe to show on the page."""
+    return re.sub(r"//([^/:@]+):[^/@]*@", r"//\1:***@", url)
+
+
+def fetch_frame(url: str, token: str = "") -> np.ndarray:
+    """One JPEG / PNG snapshot over http(s). Bearer token (RoboOS), or user:pass@ in the URL
+    (basic or digest, like most IP cameras). The certificate is not checked (CAMERA_VERIFY=1 does)."""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme not in ("http", "https"):
+        raise RuntimeError("camera: the URL must start with http:// or https://")
+    handlers: list = []
+    if u.scheme == "https" and not Cfg.camera_verify:
         ctx = ssl.create_default_context()
         ctx.check_hostname = False
         ctx.verify_mode = ssl.CERT_NONE
+        handlers.append(urllib.request.HTTPSHandler(context=ctx))
+    if u.username is not None:
+        host = u.hostname + (f":{u.port}" if u.port else "")
+        url = urllib.parse.urlunsplit((u.scheme, host, u.path, u.query, ""))
+        pm = urllib.request.HTTPPasswordMgrWithDefaultRealm()
+        pm.add_password(None, url, urllib.parse.unquote(u.username), urllib.parse.unquote(u.password or ""))
+        handlers += [urllib.request.HTTPBasicAuthHandler(pm), urllib.request.HTTPDigestAuthHandler(pm)]
+    req = urllib.request.Request(url, headers={"User-Agent": "robo-face"})
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
     try:
-        with urllib.request.urlopen(req, timeout=15, context=ctx) as r:
-            data = r.read()
+        with urllib.request.build_opener(*handlers).open(req, timeout=15) as r:
+            data = r.read(30 << 20)
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"camera: HTTP {e.code} {e.reason}") from None
-    except (urllib.error.URLError, OSError) as e:
+    except (urllib.error.URLError, OSError, ValueError) as e:
         raise RuntimeError(f"camera: {getattr(e, 'reason', e)}") from None
     img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
         raise RuntimeError(f"camera: not a picture ({len(data)} bytes)")
     return img
+
+
+class StreamReader:
+    """RTSP (or any stream OpenCV/ffmpeg opens): a thread keeps only the newest frame while somebody
+    asks for frames, and closes the stream RTSP_IDLE seconds after the last request."""
+
+    def __init__(self, url: str):
+        self.url = url
+        self.cv = threading.Condition()
+        self.frame: np.ndarray | None = None
+        self.at = 0.0
+        self.used = time.time()
+        self.error = ""
+        self.alive = True
+        threading.Thread(target=self._run, name="stream", daemon=True).start()
+
+    def _run(self) -> None:
+        try:
+            while time.time() - self.used < Cfg.rtsp_idle:
+                cap = cv2.VideoCapture(self.url, cv2.CAP_FFMPEG)
+                if not cap.isOpened():
+                    self.error = "camera: cannot open the stream"
+                    time.sleep(3)
+                    continue
+                try:
+                    while time.time() - self.used < Cfg.rtsp_idle:
+                        ok, img = cap.read()
+                        if not ok or img is None:
+                            self.error = "camera: the stream stopped"
+                            break
+                        with self.cv:
+                            self.frame, self.at, self.error = img, time.time(), ""
+                            self.cv.notify_all()
+                finally:
+                    cap.release()
+                time.sleep(1)
+        finally:
+            self.alive = False
+
+    def get(self, timeout: float = 12.0) -> np.ndarray:
+        """A frame at most 1 s old (waits for the stream to open)."""
+        self.used = t0 = time.time()
+        with self.cv:
+            while self.frame is None or time.time() - self.at > 1.0:
+                left = timeout - (time.time() - t0)
+                if left <= 0 or not self.alive:
+                    raise RuntimeError(self.error or "camera: no frame from the stream")
+                self.cv.wait(min(left, 0.5))
+            return self.frame
+
+
+class Camera:
+    def __init__(self, cid: str, url: str, token: str = "", triggers=(), name: str = "", source: str = "web"):
+        if not CAM_ID.match(cid):
+            raise ValueError("camera id: 1-24 of a-z 0-9 _ -")
+        scheme = urllib.parse.urlsplit(url).scheme
+        if scheme not in ("http", "https", "rtsp", "rtsps"):
+            raise ValueError("camera URL: http(s):// snapshot or rtsp:// stream")
+        self.id, self.url, self.token, self.source = cid, url, token, source
+        self.name = " ".join(str(name).split())[:40] or cid
+        self.triggers = [t.strip() for t in triggers if t.strip()]
+        self.stream = scheme.startswith("rtsp")
+        self.reader: StreamReader | None = None
+        self.rlock = threading.Lock()
+        self.busy = threading.Lock()                      # one recognition per camera at a time
+        self.last_trigger = 0.0
+        self.last_error = ""
+        self.live_lock = threading.Lock()
+        self.live_at = 0.0
+        self.live_jpg = b""
+        self.live_info = ""
+
+    def grab(self) -> np.ndarray:
+        if not self.stream:
+            return fetch_frame(self.url, self.token)
+        with self.rlock:
+            if self.reader is None or not self.reader.alive:
+                self.reader = StreamReader(self.url)
+            r = self.reader
+        return r.get()
+
+    def public(self) -> dict:
+        return {"id": self.id, "name": self.name, "url": mask_url(self.url), "token": bool(self.token),
+                "triggers": self.triggers, "source": self.source, "busy": self.busy.locked(),
+                "error": self.last_error}
+
+    def saved(self) -> dict:
+        return {"id": self.id, "name": self.name, "url": self.url, "token": self.token, "triggers": self.triggers}
+
+
+class Cameras:
+    """Cameras from the stack (CAMERAS, or the old CAMERA_URL = camera 'door') + the ones added on the
+    web page (DATA_DIR/cameras.json). Stack cameras can only be changed in the stack."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.lock = threading.RLock()
+        self.cams: dict[str, Camera] = {}
+        if env("CAMERA_URL"):
+            self._add(Camera("door", env("CAMERA_URL"), env("CAMERA_TOKEN"),
+                             env("TRIGGER_TOPICS", "door/gong").split(","), env("CAMERA_NAME", "Door"), "stack"))
+        # CAMERAS="garden|https://board2/api/camera.jpg|token|garden/gong;gate|rtsp://u:p@cam/stream1||gate/bell"
+        for item in env("CAMERAS").replace("\n", ";").split(";"):
+            if item.strip():
+                f = [x.strip() for x in item.split("|")] + ["", "", "", ""]
+                try:
+                    self._add(Camera(f[0], f[1], f[2], f[3].split(","), f[4] or f[0], "stack"))
+                except ValueError as e:
+                    log.error("CAMERAS %s: %s", f[0], e)
+        try:
+            for c in json.loads(path.read_text()):
+                if c.get("id") not in self.cams:
+                    self._add(Camera(c["id"], c["url"], c.get("token", ""), c.get("triggers", []), c.get("name", ""), "web"))
+        except FileNotFoundError:
+            pass
+        except (ValueError, KeyError, TypeError) as e:
+            log.error("%s: %s", path, e)
+
+    def _add(self, cam: Camera) -> None:
+        self.cams[cam.id] = cam
+
+    def _save(self) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps([c.saved() for c in self.cams.values() if c.source == "web"], indent=1))
+        os.replace(tmp, self.path)
+
+    def get(self, cid: str | None) -> Camera:
+        with self.lock:
+            if not cid:
+                if not self.cams:
+                    raise RuntimeError("no camera set up (add one on the page or CAMERA_URL in the stack)")
+                return next(iter(self.cams.values()))
+            if cid not in self.cams:
+                raise KeyError("no such camera")
+            return self.cams[cid]
+
+    def all(self) -> list[Camera]:
+        with self.lock:
+            return list(self.cams.values())
+
+    def put(self, d: dict) -> Camera:
+        with self.lock:
+            cid = str(d.get("id", "")).strip().lower()
+            old = self.cams.get(cid)
+            if old and old.source != "web":
+                raise ValueError("this camera comes from the stack - change it there")
+            token = d["token"] if isinstance(d.get("token"), str) and d["token"] != "" else (old.token if old else "")
+            if d.get("token") is False:
+                token = ""
+            url = str(d.get("url", "")).strip()
+            if old and "***@" in url:                        # the page shows the URL masked
+                url = old.url
+            trig = d.get("triggers", [])
+            if isinstance(trig, str):
+                trig = trig.split(",")
+            cam = Camera(cid, url, token, trig, d.get("name", ""), "web")
+            self.cams[cid] = cam
+            self._save()
+            return cam
+
+    def delete(self, cid: str) -> None:
+        with self.lock:
+            cam = self.get(cid)
+            if cam.source != "web":
+                raise ValueError("this camera comes from the stack - remove it there")
+            del self.cams[cid]
+            self._save()
+
+    def for_topic(self, topic: str) -> list[Camera]:
+        import paho.mqtt.client as mqtt
+        return [c for c in self.all() if any(mqtt.topic_matches_sub(t, topic) for t in c.triggers)]
+
+    def triggers(self) -> set[str]:
+        return {t for c in self.all() for t in c.triggers}
 
 
 # ---------------------------------------------------------------------------------------
@@ -279,42 +469,34 @@ class Service:
     def __init__(self):
         self.engine = Engine(Cfg.models)
         self.store = Store(Cfg.data)
-        self.busy = threading.Lock()
-        self.last_trigger = 0.0
+        self.cams = Cameras(Cfg.data / "cameras.json")
+        self.upload_lock = threading.Lock()
         self.last_error = ""
-        self.last: dict | None = self.store.events[-1] if self.store.events else None
         self.mqtt = None
-        self.jobs: queue.Queue = queue.Queue()
-        self.live_lock = threading.Lock()
-        self.live_at = 0.0
-        self.live_jpg = b""
-        self.live_info = ""
-        threading.Thread(target=self._worker, name="recognize", daemon=True).start()
 
-    def trigger(self, why: str) -> bool:
-        """Queue a recognition (MQTT / button). Repeated triggers within COOLDOWN are dropped."""
+    def trigger(self, cam: Camera, why: str) -> bool:
+        """Start a recognition on one camera (MQTT / button) in its own thread.
+        A camera that is busy, or was triggered less than COOLDOWN s ago, ignores it."""
         now = time.time()
-        if now - self.last_trigger < Cfg.cooldown or self.busy.locked():
-            log.info("trigger %s ignored (busy / cooldown)", why)
+        if now - cam.last_trigger < Cfg.cooldown or cam.busy.locked():
+            log.info("%s: trigger %s ignored (busy / cooldown)", cam.id, why)
             return False
-        self.last_trigger = now
-        self.jobs.put(why)
-        return True
+        cam.last_trigger = now
 
-    def _worker(self):
-        while True:
-            why = self.jobs.get()
+        def job():
             if Cfg.delay > 0:
                 time.sleep(Cfg.delay)
             try:
-                self.recognize(why)
-            except Exception as e:          # keep the worker alive
+                self.recognize(cam, why)
+            except Exception as e:          # keep going
                 log.exception("recognize failed")
-                self.last_error = str(e)
+                cam.last_error = str(e)
+        threading.Thread(target=job, name=f"rec-{cam.id}", daemon=True).start()
+        return True
 
-    def recognize(self, why: str, image: np.ndarray | None = None) -> dict:
-        """Look at FRAMES frames (or the given image) and report who is there."""
-        with self.busy:
+    def recognize(self, cam: Camera | None, why: str, image: np.ndarray | None = None) -> dict:
+        """Look at FRAMES frames of a camera (or the given image) and report who is there."""
+        with (cam.busy if cam else self.upload_lock):
             t0 = time.time()
             best = None                                  # (rank, frame, faces)
             errors = []
@@ -323,7 +505,7 @@ class Service:
                 if k:
                     time.sleep(Cfg.frame_gap)
                 try:
-                    frame = image if image is not None else fetch_frame()
+                    frame = image if image is not None else cam.grab()
                 except RuntimeError as e:
                     errors.append(str(e))
                     continue
@@ -339,10 +521,12 @@ class Service:
                 if known and max(known) >= Cfg.threshold + 0.1:
                     break                                # sure enough, stop early
             if best is None:
-                self.last_error = errors[-1] if errors else "no frame"
+                err = errors[-1] if errors else "no frame"
+                if cam:
+                    cam.last_error = err
                 res = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "trigger": why, "name": "error",
-                       "error": self.last_error, "faces": []}
-                self.publish(res, None)
+                       "camera": cam.id if cam else "", "error": err, "faces": [], "people": []}
+                self.publish(res, None, cam)
                 return res
             _, frame, faces = best
             names = [f["name"] for f in faces if f["name"]]
@@ -351,6 +535,8 @@ class Service:
                 "id": time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6],
                 "time": time.strftime("%Y-%m-%d %H:%M:%S"),
                 "trigger": why,
+                "camera": cam.id if cam else "",
+                "camera_name": cam.name if cam else "upload",
                 "name": top["name"] if top else ("unknown" if faces else "none"),
                 "score": round(top["score"], 3) if top else (round(max(f["score"] for f in faces), 3) if faces else 0),
                 "people": sorted(set(names)),
@@ -360,19 +546,21 @@ class Service:
             }
             shown = self.draw(frame, faces)
             self.store.add_event(ev, shown, faces)
-            self.last, self.last_error = ev, ""
-            log.info("%s: %s (%.2f) faces %d in %d ms", why, ev["name"], ev["score"], len(faces), ev["ms"])
-            self.publish(ev, shown)
+            if cam:
+                cam.last_error = ""
+            log.info("%s %s: %s (%.2f) faces %d in %d ms", ev["camera"] or "upload", why, ev["name"],
+                     ev["score"], len(faces), ev["ms"])
+            self.publish(ev, shown, cam)
             return ev
 
-    def live(self) -> tuple[bytes, str]:
+    def live(self, cam: Camera) -> tuple[bytes, str]:
         """Live view for the web page: a fresh camera frame with the faces marked, plus a short
         text for the page (faces found, too small, upside down?). Shared by all viewers:
         a frame younger than LIVE_MIN_GAP is reused."""
-        with self.live_lock:
-            if time.time() - self.live_at < Cfg.live_gap and self.live_jpg:
-                return self.live_jpg, self.live_info
-            frame = fetch_frame()
+        with cam.live_lock:
+            if time.time() - cam.live_at < Cfg.live_gap and cam.live_jpg:
+                return cam.live_jpg, cam.live_info
+            frame = cam.grab()
             faces = self.engine.faces(frame, keep_small=True)
             for f in faces:
                 if not f.get("small"):
@@ -388,8 +576,8 @@ class Service:
             img = self.draw(frame, faces)
             if img.shape[1] > 960:
                 img = cv2.resize(img, (960, img.shape[0] * 960 // img.shape[1]), interpolation=cv2.INTER_AREA)
-            self.live_jpg, self.live_info, self.live_at = jpeg(img, 75), info, time.time()
-            return self.live_jpg, info
+            cam.live_jpg, cam.live_info, cam.live_at = jpeg(img, 75), info, time.time()
+            return cam.live_jpg, info
 
     @staticmethod
     def draw(frame: np.ndarray, faces: list[dict]) -> np.ndarray:
@@ -408,15 +596,18 @@ class Service:
             cv2.putText(img, label, (x + 2, y0 - 2), cv2.FONT_HERSHEY_SIMPLEX, sc, (255, 255, 255), th, cv2.LINE_AA)
         return img
 
-    def publish(self, ev: dict, shown: np.ndarray | None) -> None:
+    def publish(self, ev: dict, shown: np.ndarray | None, cam: Camera | None) -> None:
         if self.mqtt:
-            self.mqtt.result(ev, shown)
+            self.mqtt.result(ev, shown, cam)
 
 
 # ---------------------------------------------------------------------------------------
 # MQTT + Home Assistant discovery
 
 class Mqtt:
+    """roboface/<camera>/name|result|snapshot per camera, roboface/name|result|snapshot = the last
+    of any camera; roboface/<camera>/cmd or roboface/cmd ("recognize [camera]") start one."""
+
     def __init__(self, svc: Service):
         import paho.mqtt.client as mqtt
         self.svc = svc
@@ -429,6 +620,8 @@ class Mqtt:
         self.c.on_message = self.on_message
         self.c.on_disconnect = lambda *a: log.warning("MQTT disconnected")
         self.connected = False
+        self.subs: set[str] = set()
+        self.announced: set[str] = set()
         self.c.reconnect_delay_set(2, 60)
         self.c.connect_async(Cfg.mqtt_host, Cfg.mqtt_port, 60)
         self.c.loop_start()
@@ -438,26 +631,54 @@ class Mqtt:
         if rc.is_failure:
             log.warning("MQTT connect failed: %s", rc)
             return
-        log.info("MQTT connected to %s, triggers %s", Cfg.mqtt_host, Cfg.triggers)
-        for t in Cfg.triggers + [f"{self.b}/cmd"]:
-            c.subscribe(t)
+        log.info("MQTT connected to %s", Cfg.mqtt_host)
+        self.subs = set()
         c.publish(f"{self.b}/status", "online", retain=True)
+        self.refresh()
+
+    def refresh(self) -> None:
+        """(Re)subscribe the trigger topics and announce the cameras after a change."""
+        if not self.connected:
+            return
+        want = self.svc.cams.triggers() | {f"{self.b}/cmd", f"{self.b}/+/cmd"}
+        for t in self.subs - want:
+            self.c.unsubscribe(t)
+        for t in want - self.subs:
+            self.c.subscribe(t)
+        self.subs = want
+        log.info("MQTT triggers: %s", sorted(self.svc.cams.triggers()))
         self.discovery()
-        if self.svc.last:
-            c.publish(f"{self.b}/name", self.svc.last["name"], retain=True)
 
     def on_message(self, _c, _u, msg):
-        if msg.topic == f"{self.b}/cmd":
-            if msg.payload.decode(errors="replace").strip().lower() in ("", "recognize", "press"):
-                self.svc.trigger("mqtt cmd")
+        cams = self.svc.cams
+        pay = msg.payload.decode(errors="replace").strip()
+        parts = msg.topic.split("/")
+        try:
+            if msg.topic == f"{self.b}/cmd":
+                w = pay.split()
+                if w and w[0].lower() not in ("recognize", "press"):
+                    return
+                targets = [cams.get(w[1])] if len(w) > 1 else cams.all()
+                for cam in targets:
+                    self.svc.trigger(cam, "mqtt cmd")
+                return
+            if len(parts) == 3 and parts[0] == self.b and parts[2] == "cmd":
+                self.svc.trigger(cams.get(parts[1]), "mqtt cmd")
+                return
+        except KeyError:
+            log.warning("MQTT %s: no such camera", msg.topic)
             return
-        self.svc.trigger(f"mqtt {msg.topic}")
+        for cam in cams.for_topic(msg.topic):
+            self.svc.trigger(cam, f"mqtt {msg.topic}")
 
-    def result(self, ev: dict, shown: np.ndarray | None) -> None:
-        self.c.publish(f"{self.b}/result", json.dumps(ev, ensure_ascii=False))
-        self.c.publish(f"{self.b}/name", ev["name"], retain=True)
-        if shown is not None:
-            self.c.publish(f"{self.b}/snapshot", jpeg(shown, 80), retain=True)
+    def result(self, ev: dict, shown: np.ndarray | None, cam: Camera | None) -> None:
+        js = json.dumps(ev, ensure_ascii=False)
+        snap = jpeg(shown, 80) if shown is not None else None
+        for base in [self.b] + ([f"{self.b}/{cam.id}"] if cam else []):
+            self.c.publish(f"{base}/result", js)
+            self.c.publish(f"{base}/name", ev["name"], retain=True)
+            if snap is not None:
+                self.c.publish(f"{base}/snapshot", snap, retain=True)
 
     def discovery(self) -> None:
         if not Cfg.discovery:
@@ -465,19 +686,36 @@ class Mqtt:
         dev = {"identifiers": ["robo_face"], "name": "Robo Face", "manufacturer": "RoboOS",
                "model": "face-server"}
         avail = {"availability_topic": f"{self.b}/status"}
-        items = {
-            "sensor/robo_face/name": {
-                "name": "Person at the door", "unique_id": "robo_face_name", "icon": "mdi:face-recognition",
-                "state_topic": f"{self.b}/name", "json_attributes_topic": f"{self.b}/result"},
-            "camera/robo_face/snapshot": {
-                "name": "Last face", "unique_id": "robo_face_snapshot", "topic": f"{self.b}/snapshot"},
-            "button/robo_face/recognize": {
-                "name": "Recognize now", "unique_id": "robo_face_recognize", "icon": "mdi:face-recognition",
-                "command_topic": f"{self.b}/cmd", "payload_press": "recognize"},
-        }
-        for path, cfg in items.items():
+
+        def items(base: str, uid: str, label: str, press: str) -> dict:
+            return {
+                f"sensor/{uid}/name": {
+                    "name": f"{label}person", "unique_id": f"{uid}_name", "icon": "mdi:face-recognition",
+                    "state_topic": f"{base}/name", "json_attributes_topic": f"{base}/result"},
+                f"camera/{uid}/snapshot": {
+                    "name": f"{label}face", "unique_id": f"{uid}_snapshot", "topic": f"{base}/snapshot"},
+                f"button/{uid}/recognize": {
+                    "name": f"{label}recognize", "unique_id": f"{uid}_recognize", "icon": "mdi:face-recognition",
+                    "command_topic": f"{base}/cmd", "payload_press": press},
+            }
+        # the old single-camera entities (unique ids kept): the last result of any camera
+        all_items = {"sensor/robo_face/name": {
+                         "name": "Person at the door", "unique_id": "robo_face_name", "icon": "mdi:face-recognition",
+                         "state_topic": f"{self.b}/name", "json_attributes_topic": f"{self.b}/result"},
+                     "camera/robo_face/snapshot": {
+                         "name": "Last face", "unique_id": "robo_face_snapshot", "topic": f"{self.b}/snapshot"},
+                     "button/robo_face/recognize": {
+                         "name": "Recognize now", "unique_id": "robo_face_recognize", "icon": "mdi:face-recognition",
+                         "command_topic": f"{self.b}/cmd", "payload_press": "recognize"}}
+        for cam in self.svc.cams.all():
+            all_items.update(items(f"{self.b}/{cam.id}", f"robo_face_{cam.id.replace('-', '_')}",
+                                   cam.name + " ", "recognize"))
+        for path, cfg in all_items.items():
             cfg.update(avail, device=dev)
             self.c.publish(f"{Cfg.discovery}/{path}/config", json.dumps(cfg), retain=True)
+        for path in self.announced - set(all_items):     # a removed camera: remove its entities
+            self.c.publish(f"{Cfg.discovery}/{path}/config", "", retain=True)
+        self.announced = set(all_items)
 
 
 # ---------------------------------------------------------------------------------------
@@ -548,10 +786,10 @@ class Web(BaseHTTPRequestHandler):
                 with st.lock:
                     people = [{"name": n, "samples": sorted(v)} for n, v in sorted(st.people.items())]
                     events = list(reversed(st.events[-60:]))
-                return self.json({"people": people, "events": events, "busy": s.busy.locked(),
-                                  "error": s.last_error, "threshold": Cfg.threshold,
-                                  "camera": bool(Cfg.camera_url),
-                                  "mqtt": bool(s.mqtt and s.mqtt.connected), "triggers": Cfg.triggers})
+                cams = [c.public() for c in s.cams.all()]
+                return self.json({"people": people, "events": events, "cameras": cams,
+                                  "busy": any(c["busy"] for c in cams), "threshold": Cfg.threshold,
+                                  "mqtt": bool(s.mqtt and s.mqtt.connected), "mqtt_host": Cfg.mqtt_host})
             if p[:1] == ["img"] and method == "GET":
                 if len(p) == 4 and p[1] == "people":
                     name, sid = clean_name(p[2]), p[3]
@@ -573,12 +811,23 @@ class Web(BaseHTTPRequestHandler):
                     img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
                     if img is None:
                         return self.err(400, "not a picture")
-                    return self.json(s.recognize("web upload", img))
+                    return self.json(s.recognize(None, "web upload", img))
                 if q.get("url"):
-                    return self.json(s.recognize("web url", fetch_frame(q["url"][0])))
-                if s.busy.locked():
+                    return self.json(s.recognize(None, "web url", fetch_frame(q["url"][0])))
+                cam = s.cams.get(q.get("cam", [""])[0])
+                if cam.busy.locked():
                     return self.err(409, "busy")
-                return self.json(s.recognize("web"))
+                return self.json(s.recognize(cam, "web"))
+            if method == "POST" and p == ["api", "cameras"]:
+                cam = s.cams.put(json.loads(self.body() or b"{}"))
+                if s.mqtt:
+                    s.mqtt.refresh()
+                return self.json({"ok": True, "camera": cam.public()})
+            if method == "DELETE" and len(p) == 3 and p[:2] == ["api", "cameras"]:
+                s.cams.delete(p[2])
+                if s.mqtt:
+                    s.mqtt.refresh()
+                return self.json({"ok": True})
             if method == "POST" and p == ["api", "people"]:
                 name = st.add_person(json.loads(self.body() or b"{}").get("name", ""))
                 return self.json({"ok": True, "name": name})
@@ -592,7 +841,7 @@ class Web(BaseHTTPRequestHandler):
                     return self.json({"ok": True})
                 if method == "POST" and len(p) == 4 and p[3] in ("photo", "snap"):
                     img = (cv2.imdecode(np.frombuffer(self.body(), np.uint8), cv2.IMREAD_COLOR)
-                           if p[3] == "photo" else fetch_frame())
+                           if p[3] == "photo" else s.cams.get(q.get("cam", [""])[0]).grab())
                     if img is None:
                         return self.err(400, "not a picture")
                     faces = s.engine.faces(img)
@@ -609,7 +858,7 @@ class Web(BaseHTTPRequestHandler):
                     sid = st.assign(p[2], int(b.get("face", 0)), b.get("name", ""))
                     return self.json({"ok": True, "sample": sid})
             if method == "GET" and p == ["api", "live.jpg"]:
-                jpg, info = s.live()
+                jpg, info = s.live(s.cams.get(q.get("cam", [""])[0]))
                 return self.send(200, jpg, "image/jpeg", {"X-Faces": info})
             if method == "GET" and p == ["healthz"]:
                 return self.json({"ok": True})
@@ -641,8 +890,10 @@ def main() -> None:
         svc.mqtt = Mqtt(svc)
     else:
         log.warning("MQTT_HOST not set - only the web page triggers a recognition")
-    if not Cfg.camera_url:
-        log.warning("CAMERA_URL not set - only uploaded pictures can be recognised")
+    cams = svc.cams.all()
+    log.info("cameras: %s", ", ".join(f"{c.id} ({c.source}, {mask_url(c.url)}, triggers {c.triggers})" for c in cams) or "none")
+    if not cams:
+        log.warning("no camera - add one on the page, or CAMERA_URL / CAMERAS in the stack")
     Web.svc = svc
     srv = ThreadingHTTPServer(("0.0.0.0", Cfg.web_port), Web)
     log.info("web on port %d", Cfg.web_port)

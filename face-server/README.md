@@ -57,6 +57,34 @@ Pri aktualizácii daj v Portaineri pri stacku **Pull and redeploy**.
 | `WEB_PORT_HOST` | `3020` | port webu na serveri |
 | `DATA_PATH` | `/opt/robo-face` | kde sa ukladajú ľudia a zazvonenia |
 
+## Viac kamier
+
+Kamier môže byť ľubovoľne veľa. Každá má vlastné MQTT spúšťače, vlastné zazvonenia a vlastné entity v Home Assistant. Ľudia sú spoloční pre všetky kamery.
+
+**Na webe** (najjednoduchšie): dole v časti **Cameras** vyplň:
+
+| Pole | Príklad |
+|---|---|
+| id | `garden` (malé písmená, číslice, `-`, `_`; použije sa v MQTT témach) |
+| name | `Bránka` |
+| URL | ďalšia doska RoboOS: `https://<IP>/api/camera.jpg` + jej API token; iná IP kamera: adresa snímky s menom a heslom, napr. `http://admin:heslo@192.168.1.50/ISAPI/Streaming/channels/101/picture` (basic aj digest prihlásenie), alebo RTSP prúd `rtsp://admin:heslo@192.168.1.50:554/stream1` |
+| token | API token dosky RoboOS (pri iných kamerách prázdne) |
+| triggers | MQTT témy, ktoré spustia rozpoznanie na tejto kamere, čiarkou oddelené; `+` a `#` fungujú |
+
+Kamery z webu sa ukladajú do `/data/cameras.json`. Heslo v URL sa na stránke nezobrazuje.
+
+RTSP prúd sa otvorí, až keď ho treba (zazvonenie alebo živý náhľad), a zavrie sa 20 s po poslednom použití (`RTSP_IDLE`). Prvý snímok trvá 1–2 s.
+
+**V stacku:** kamera z `CAMERA_URL` / `CAMERA_TOKEN` / `TRIGGER_TOPICS` má id `door`. Ďalšie kamery pridáš premennou `CAMERAS`, kde sú oddelené bodkočiarkou a polia zvislou čiarou `id|url|token|témy|meno`:
+
+```
+CAMERAS=garden|https://192.168.1.105/api/camera.jpg|token2|garden/gong|Bránka;garage|rtsp://admin:heslo@192.168.1.50/stream1||garage/motion|Garáž
+```
+
+Tieto kamery sa menia len v stacku.
+
+Na stránke vyberieš kameru pri **Live**. Tlačidlá *Recognize now* a *Take from camera* použijú vybranú kameru.
+
 ## Učenie
 
 Na webe pridaj osobu a daj jej 3–10 tvárí:
@@ -73,7 +101,7 @@ Hore na stránke klikni pri **Live** na **Show**. Obraz z dosky sa obnovuje zhru
 
 ## Home Assistant
 
-Cez MQTT discovery sa samo vytvorí zariadenie **Robo Face**:
+Cez MQTT discovery sa samo vytvorí zariadenie **Robo Face**. Pre každú kameru má entity `<meno kamery> person`, `<meno kamery> face` a `<meno kamery> recognize`; po zmazaní kamery zmiznú. Spoločné entity ukazujú posledný výsledok z ktorejkoľvek kamery:
 
 - **Person at the door** (senzor): meno, `unknown` (neznáma tvár), `none` (žiadna tvár) alebo `error`. Atribúty obsahujú všetky tváre so skóre.
 - **Last face** (kamera): snímka s orámovanými tvárami.
@@ -83,13 +111,15 @@ MQTT témy:
 
 | Téma | Obsah |
 |---|---|
-| `roboface/name` | meno (retained) |
-| `roboface/result` | JSON: `name`, `score`, `people`, `unknown`, `faces`, `time` |
-| `roboface/snapshot` | JPEG (retained) |
-| `roboface/cmd` | `recognize` = rozpoznaj teraz |
+| `roboface/<id>/name` | meno z kamery `<id>` (retained) |
+| `roboface/<id>/result` | JSON: `name`, `score`, `people`, `unknown`, `faces`, `camera`, `camera_name`, `time` |
+| `roboface/<id>/snapshot` | JPEG (retained) |
+| `roboface/<id>/cmd` | `recognize` = rozpoznaj teraz na tejto kamere |
+| `roboface/name`, `/result`, `/snapshot` | to isté, posledný výsledok z ktorejkoľvek kamery |
+| `roboface/cmd` | `recognize` = všetky kamery, `recognize <id>` = jedna |
 | `roboface/status` | `online` / `offline` |
 
-Príklad notifikácie s menom a fotkou:
+Príklad notifikácie s menom a fotkou (z ktorejkoľvek kamery; len jedna kamera = téma `roboface/<id>/result`):
 
 ```yaml
 alias: Zvoncek - kto prisiel
@@ -99,12 +129,12 @@ triggers:
 actions:
   - action: notify.mobile_app_telefon
     data:
-      title: Zvonček
+      title: "{{ trigger.payload_json.camera_name }}"
       message: >
         {% set r = trigger.payload_json %}
-        {% if r.people %}Pri dverách: {{ r.people | join(', ') }}
-        {% elif r.name == 'unknown' %}Neznámy človek pri dverách
-        {% else %}Niekto zvoní (tvár nevidno){% endif %}
+        {% if r.people %}Je tu: {{ r.people | join(', ') }}
+        {% elif r.name == 'unknown' %}Neznámy človek
+        {% else %}Nikoho nevidno{% endif %}
       data:
         image: /api/camera_proxy/camera.robo_face_last_face
 ```
@@ -113,12 +143,13 @@ actions:
 
 | | |
 |---|---|
-| `GET /api/live.jpg` | aktuálny obraz z kamery s orámovanými tvárami |
+| `GET /api/live.jpg?cam=<id>` | aktuálny obraz z kamery s orámovanými tvárami |
 | `GET /api/state` | ľudia, posledné zazvonenia, stav |
-| `POST /api/recognize` | rozpoznaj z kamery; s telom JPEG rozpozná tú fotku; `?url=` stiahne obrázok z adresy |
+| `POST /api/cameras` `{"id","name","url","token","triggers"}` | pridaj / zmeň kameru; `DELETE /api/cameras/<id>` zmaže |
+| `POST /api/recognize?cam=<id>` | rozpoznaj z kamery; s telom JPEG rozpozná tú fotku; `?url=` stiahne obrázok z adresy |
 | `POST /api/people` `{"name":…}` | pridaj osobu |
 | `POST /api/people/<meno>/photo` | telo = fotka |
-| `POST /api/people/<meno>/snap` | fotka z kamery |
+| `POST /api/people/<meno>/snap?cam=<id>` | fotka z kamery |
 | `POST /api/events/<id>/assign` `{"face":0,"name":…}` | nauč tvár zo zazvonenia |
 | `DELETE /api/people/<meno>[/<vzorka>]`, `DELETE /api/events/<id>` | mazanie |
 
