@@ -71,6 +71,7 @@ class Cfg:
     web_port = int(env_f("WEB_PORT", 8080))
     web_password = env("WEB_PASSWORD")
     cooldown = env_f("COOLDOWN", 5.0)               # triggers closer than this are ignored
+    live_gap = env_f("LIVE_MIN_GAP", 0.4)           # live view: at most one camera frame per this
 
 
 # ---------------------------------------------------------------------------------------
@@ -278,6 +279,9 @@ class Service:
         self.last: dict | None = self.store.events[-1] if self.store.events else None
         self.mqtt = None
         self.jobs: queue.Queue = queue.Queue()
+        self.live_lock = threading.Lock()
+        self.live_at = 0.0
+        self.live_jpg = b""
         threading.Thread(target=self._worker, name="recognize", daemon=True).start()
 
     def trigger(self, why: str) -> bool:
@@ -353,6 +357,22 @@ class Service:
             log.info("%s: %s (%.2f) faces %d in %d ms", why, ev["name"], ev["score"], len(faces), ev["ms"])
             self.publish(ev, shown)
             return ev
+
+    def live(self) -> bytes:
+        """Live view for the web page: a fresh camera frame with the faces marked.
+        Shared by all viewers: a frame younger than LIVE_MIN_GAP is reused."""
+        with self.live_lock:
+            if time.time() - self.live_at < Cfg.live_gap and self.live_jpg:
+                return self.live_jpg
+            frame = fetch_frame()
+            faces = self.engine.faces(frame)
+            for f in faces:
+                f["name"], f["score"] = self.store.match(f["feat"])
+            img = self.draw(frame, faces)
+            if img.shape[1] > 960:
+                img = cv2.resize(img, (960, img.shape[0] * 960 // img.shape[1]), interpolation=cv2.INTER_AREA)
+            self.live_jpg, self.live_at = jpeg(img, 75), time.time()
+            return self.live_jpg
 
     @staticmethod
     def draw(frame: np.ndarray, faces: list[dict]) -> np.ndarray:
@@ -570,6 +590,8 @@ class Web(BaseHTTPRequestHandler):
                     b = json.loads(self.body() or b"{}")
                     sid = st.assign(p[2], int(b.get("face", 0)), b.get("name", ""))
                     return self.json({"ok": True, "sample": sid})
+            if method == "GET" and p == ["api", "live.jpg"]:
+                return self.send(200, s.live(), "image/jpeg")
             if method == "GET" and p == ["healthz"]:
                 return self.json({"ok": True})
             return self.err(404, "not found")

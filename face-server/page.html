@@ -30,6 +30,9 @@ a{color:#7cf}
 <input id="up" type="file" accept="image/*" style="display:none" onchange="recogFile(this)"></label></div>
 <div id="msg"></div>
 <div id="last"></div>
+<h2>Live <button id="lvb" onclick="liveToggle()">Show</button></h2>
+<div id="lvw" style="display:none"><img id="lv" style="max-width:min(100%,720px);border:1px solid #333;background:#000;display:block" alt="">
+<div class="small" id="lvs"></div></div>
 
 <h2>People</h2>
 <div class="row"><input id="newname" placeholder="name"><button onclick="addPerson()">Add person</button></div>
@@ -81,5 +84,15 @@ async function delSample(name,s){try{await call('DELETE','/api/people/'+enc(name
 async function delEvent(id){try{await call('DELETE','/api/events/'+id);}catch(e){msg(e.message);}load();}
 async function assign(sel,id,i){let n=sel.value;if(!n)return;if(n=='+'){n=prompt('Name of the new person');if(!n){sel.value='';return;}}
  try{await call('POST','/api/events/'+id+'/assign',JSON.stringify({face:i,name:n}));msg('taught: '+n);}catch(e){msg(e.message);}load();}
+let liveOn=localStorage.getItem('rf_live')=='1',liveBusy=false,liveUrl='';
+function liveToggle(){liveOn=!liveOn;try{localStorage.setItem('rf_live',liveOn?'1':'0');}catch(e){}liveShow();if(liveOn)liveStep();}
+function liveShow(){$('lvw').style.display=liveOn?'block':'none';$('lvb').textContent=liveOn?'Hide':'Show';}
+async function liveStep(){if(!liveOn||liveBusy)return;if(document.hidden){setTimeout(liveStep,1000);return;}liveBusy=true;const t0=performance.now();
+ try{const r=await fetch('/api/live.jpg');if(r.ok){const u=URL.createObjectURL(await r.blob());$('lv').src=u;if(liveUrl)URL.revokeObjectURL(liveUrl);liveUrl=u;
+   $('lvs').textContent='green = known, red = unknown - '+Math.round(performance.now()-t0)+' ms';}
+  else{let e='';try{e=(await r.json()).error;}catch(x){}$('lvs').textContent='camera: '+(e||('HTTP '+r.status));}}
+ catch(e){$('lvs').textContent='no answer';}
+ liveBusy=false;setTimeout(liveStep,500);}
+liveShow();if(liveOn)liveStep();
 load();setInterval(()=>{if(!document.hidden&&document.activeElement.tagName!='SELECT'&&document.activeElement.tagName!='INPUT')load();},4000);
 </script></body></html>

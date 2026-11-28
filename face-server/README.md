@@ -67,6 +67,10 @@ Na webe pridaj osobu a daj jej 3–10 tvárí:
 
 Z dosky sa ukladajú len výrezy tvárí (112 × 112), odtlačky a posledné zazvonenia, a to iba na tvoj server. Zlú vzorku zmažeš krížikom.
 
+## Živý náhľad
+
+Na stránke klikni pri **Live** na **Show**. Obraz z dosky sa obnovuje zhruba dvakrát za sekundu a tváre sú orámované: zelená = známa osoba (meno a skóre), červená = neznáma. Hodí sa na nastavenie kamery a na overenie, či ťa spozná, ešte pred prvým zazvonením. Kým je náhľad otvorený, doska posiela snímky, a keď ho zavrieš alebo prepneš kartu, prestane. Viac divákov naraz dostane ten istý snímok (`LIVE_MIN_GAP`, predvolene 0,4 s).
+
 ## Home Assistant
 
 Cez MQTT discovery sa samo vytvorí zariadenie **Robo Face**:
@@ -109,6 +113,7 @@ actions:
 
 | | |
 |---|---|
+| `GET /api/live.jpg` | aktuálny obraz z kamery s orámovanými tvárami |
 | `GET /api/state` | ľudia, posledné zazvonenia, stav |
 | `POST /api/recognize` | rozpoznaj z kamery; s telom JPEG rozpozná tú fotku; `?url=` stiahne obrázok z adresy |
 | `POST /api/people` `{"name":…}` | pridaj osobu |
