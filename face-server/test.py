@@ -165,6 +165,10 @@ def main():
         check("people list", names == {"Druhy": 1, "Robo Škola": 1, "Tretí": 1}, names)
         check("cooldown kept repeated rings out", sum(1 for e in s["events"] if e["trigger"].startswith("mqtt")) <= 2,
               [e["trigger"] for e in s["events"]])
+        h0 = Cam.hits
+        st, img = http("GET", "/api/live.jpg")
+        st2, img2 = http("GET", "/api/live.jpg")
+        check("live view JPEG (two quick requests = one camera frame)", st == 200 and img[:2] == b"\xff\xd8" and img == img2 and Cam.hits == h0 + 1, Cam.hits - h0)
         st, img = http("GET", f"/img/events/{ev['id']}/frame.jpg")
         check("event picture", st == 200 and img[:2] == b"\xff\xd8")
         sid = s["people"][0]["samples"][0]
