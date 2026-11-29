@@ -704,6 +704,16 @@ logged_in:;
         head(200); put(dj);
         return olen;
     }
+    if (!strcmp(path, "/api/term")) {                     /* 0.152: web terminal (admin only - it is the board's shell) */
+        if (role < 2) return fail(403, "the terminal needs an admin (token or admin user)");
+        if (post) {
+            int n = term_keys(body, blen);
+            head(200); put("{\"ok\":true,\"keys\":"); put_i(n); put("}\n");
+            return olen;
+        }
+        if (!get) return fail(405, "use GET (output) or POST (keys)");
+        return -10;
+    }
     if (!strcmp(path, "/api/camera.mjpg")) {              /* 0.150: MJPEG stream (Frigate, VLC, Home Assistant) */
         if (!get) return fail(405, "use GET");
         return -9;

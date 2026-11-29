@@ -169,6 +169,9 @@ enum { K_UP = 256, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_DEL, K_PGUP, K_PGDN
 int  con_getkey(void);      /* blocking; decodes escape sequences */
 void con_goto(int x, int y);            /* cursor to column x, row y (0-based) */
 void con_clreol(void);                  /* clear from the cursor to the end of the line */
+int  term_read(char *dst, int max, long from, u32 *next);   /* 0.152 web terminal: console output since `from` (-1 = recent) */
+int  term_keys(const char *s, int n);   /* 0.152: keys from the browser (core 1) -> con_trygetc (core 0) */
+extern const char term_page[];
 void con_size(int *cols, int *rows);    /* HDMI text size, 80x24 on UART only */
 
 /* lineedit.c - line editor with cursor keys and history */
