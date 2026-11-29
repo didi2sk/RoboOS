@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.150**
+Aktuálna verzia: **0.151**
 
 ## Podporované dosky
 
@@ -543,6 +543,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.148: hlas pri dverách cez web (`intercom`, stránka `/door`): mikrofón INMP441 + reproduktor s MAX98357A na I2S - počúvaš dvere a podržaním tlačidla hovoríš z prehliadača v mobile.
 0.149: zvonček: stavová LED (`doorbell led`), vlastné MQTT topicy ako mal starý program (`doorbell topic ring|move`), `doorbell radar hold` - RoboOS tak nahradí existujúci zvonček bez zmeny v Home Assistant.
 0.150: MJPEG prúd z kamery `/api/camera.mjpg` (Frigate, VLC, Home Assistant, ffmpeg).
+0.151: simulované stlačenie zvončeka zo siete (`POST /api/doorbell`, MQTT `<base>/set/doorbell`, tlačidlo "Ring (test)" v Home Assistant); OPRAVA kamery: s `cam flicker 50|60` bolo ostré slnko preexponované (expozícia nikdy nešla pod 10 ms) - teraz ide kratšie, keď je zisk už 1x.
 0.143: OPRAVA Pi 3B+: priamo s doskou na 100 Mbit (Pi 3B) hlásil `link up, 1000 Mbit` a nastavil MAC na 1000, hoci kábel bežal na 100 = nič neprešlo; 1000 sa teraz berie, len keď prijímače 1000BASE-T hlásia OK.
 0.142: Pi 3B+: LED na sieťovom konektore sa zapnú (RoboOS ich nikdy nezapínal); `net` ukáže, čo vidí PHY (linka, auto-negotiation, čo ponúka druhá strana, 1000 Mbit).
 0.141: OPRAVA: kým išla prevádzka cez WiFi, zapojený kábel sa nikdy nezistil (linka sa kontrolovala len pri čítaní rámcov z kábla) - preto kábel + WiFi (0.140) kábel nepoužil.
@@ -987,7 +988,7 @@ cam quality 85          kvalita JPEG 10 .. 100
 cam sharpness 30        doostrenie 0 .. 200 % (0.110, predvolene 30)
 cam denoise on|off      odšumenie (0.115): malé rozdiely oproti susedom sa vyhladia, hrany ostanú
 cam stamp on|off        dátum + čas v rohu fotiek a videí (0.119, predvolene zapnuté; treba hodiny: NTP / time set)
-cam flicker 50          frekvencia siete pre lampy 50|60|off: expozícia v celých 10 ms krokoch, nikdy kratšia = nebliká (0.110/0.113)
+cam flicker 50          frekvencia siete pre lampy 50|60|off: expozícia v celých 10 ms krokoch = nebliká (0.110/0.113); na slnku kratšia (0.151)
 cam defaults            všetko späť na predvolené
 ```
 
@@ -1059,7 +1060,7 @@ doorbell on 6               sleduje tlačidlo na GPIO6 (tlačidlo proti GND, vn�
 doorbell sound gong         alebo off, alebo /SOUNDS/DINGDONG.WAV
 doorbell photo on|off       fotka na kartu
 doorbell mqtt on|off        fotka + zvonenie do Home Assistanta
-doorbell test               zazvoní hneď
+doorbell test               zazvoní hneď (zo siete: POST /api/doorbell alebo MQTT <base>/set/doorbell)
 doorbell radar 17           výstup radaru na GPIO17 (doorbell radar off = bez radaru)
 doorbell radar photo on     fotka z radaru na kartu
 doorbell radar mqtt on      fotka z radaru aj do Home Assistanta (predvolene vypnuté)

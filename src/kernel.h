@@ -309,6 +309,8 @@ void doorbell_boot(void);
 void doorbell_poll(void);                      /* core 0, con_trygetc */
 int  doorbell_enabled(void);
 int  doorbell_radar(void);                     /* the radar GPIO, 0 = none */
+void doorbell_ring_request(void);              /* 0.151: simulated press, any core */
+int  doorbell_web_json(char *o, int max);      /* 0.151: GET /api/doorbell */
 void doorbell_cmd(int argc, char **argv);
 /* alarm.c - burglar alarm in the kernel (0.120): zones, siren, voice, photos + video, web page, MQTT / HA */
 void alarm_boot(void);

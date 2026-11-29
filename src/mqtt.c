@@ -18,6 +18,7 @@
  *   cmd/...       <- kept for programs (mqttReceive, BASIC MQTTRECV), inbox of 8
  *   camera        a JPEG photo (retained; Home Assistant MQTT camera), 0.105
  *   set/camera    <- take a photo and send it to camera
+ *   set/doorbell  <- simulated doorbell press (0.151; Home Assistant button "Ring (test)")
  *   doorbell      {"event_type":"ring"} when the doorbell button is pressed (Home Assistant event)
  *   radar         ON / OFF from the door radar (retained; Home Assistant binary sensor)
  * Runs on the I/O core (core 1); core 0 calls in with the io lock held.
@@ -240,17 +241,18 @@ static void ha_camera(void)
     for (const char *s = net_name(); *s && n < 39; s++) node[n++] = (*s == '-' || *s == '.') ? '_' : *s;
     node[n] = 0;
     int cam = camera_present() || doorbell_enabled(), bell = doorbell_enabled();
-    static const char *const comp[4] = { "camera", "button", "event", "binary_sensor" };
+    static const char *const comp[5] = { "camera", "button", "event", "binary_sensor", "button" };
     cam |= doorbell_radar() != 0;
-    for (int k = 0; k < 4; k++) {
-        int want = k < 2 ? cam : k == 2 ? bell : doorbell_radar() != 0;
+    for (int k = 0; k < 5; k++) {
+        int want = k < 2 ? cam : k == 2 || k == 4 ? bell : doorbell_radar() != 0;
         jn = 0;
-        ja("homeassistant/"); ja(comp[k]); ja("/"); ja(node); ja(k == 0 ? "/camera" : k == 1 ? "/photo" : k == 2 ? "/doorbell" : "/radar"); ja("/config");
+        ja("homeassistant/"); ja(comp[k]); ja("/"); ja(node); ja(k == 0 ? "/camera" : k == 1 ? "/photo" : k == 2 ? "/doorbell" : k == 3 ? "/radar" : "/ring"); ja("/config");
         memcpy(t, js, (size_t)jn + 1);
         jn = 0;
         if (want) {
             if (k == 0) { ja("{\"name\":\"Camera\",\"topic\":\""); ja(base); ja("/camera\",\"unique_id\":\""); ja(node); ja("_camera\""); }
             if (k == 1) { ja("{\"name\":\"Take photo\",\"command_topic\":\""); ja(base); ja("/set/camera\",\"icon\":\"mdi:camera\",\"unique_id\":\""); ja(node); ja("_photo\""); }
+            if (k == 4) { ja("{\"name\":\"Ring (test)\",\"command_topic\":\""); ja(base); ja("/set/doorbell\",\"icon\":\"mdi:doorbell\",\"unique_id\":\""); ja(node); ja("_ring\""); }
             if (k == 3) { ja("{\"name\":\"Someone at the door\",\"state_topic\":\""); ja(base); ja("/radar\",\"device_class\":\"occupancy\",\"unique_id\":\""); ja(node); ja("_radar\""); }
             if (k == 2) { ja("{\"name\":\"Doorbell\",\"state_topic\":\""); ja(base); ja("/doorbell\",\"event_types\":[\"ring\"],\"device_class\":\"doorbell\",\"unique_id\":\""); ja(node); ja("_doorbell\""); }
             ha_dev(node);
@@ -365,6 +367,7 @@ static void incoming(const char *t, int tl, const char *p, int pl)
     }
     if (!strcmp(sub, "set/publish")) { publish_state(); return; }
     if (!strcmp(sub, "set/camera")) { camera_mqtt_request(); return; }
+    if (!strcmp(sub, "set/doorbell")) { doorbell_ring_request(); return; }        /* 0.151: simulated press */
     if (!strcmp(sub, "set/alarm")) { alarm_mqtt_cmd(p, pl); return; }             /* Home Assistant alarm panel */            /* core 0 takes the photo */
     if (!strcmp(sub, "set/radio")) { radio_net(p, pl); return; }                  /* 104.4 / up / down / off / vol 8 */
     if (!strcmp(sub, "set/display")) { display_net(-1, p, pl); return; }        /* the whole screen, \n = next row */

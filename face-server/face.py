@@ -70,6 +70,7 @@ class Cfg:
     cooldown = env_f("COOLDOWN", 5.0)               # triggers closer than this are ignored
     live_gap = env_f("LIVE_MIN_GAP", 0.4)           # live view: at most one camera frame per this
     rtsp_idle = env_f("RTSP_IDLE", 20.0)             # an RTSP stream is closed after this many s unused
+    photo_wait = env_f("PHOTO_WAIT", 8.0)           # a ring waits this long (from the trigger) for the doorbell's photo
 
 
 # ---------------------------------------------------------------------------------------
@@ -254,9 +255,9 @@ def mask_url(url: str) -> str:
     return re.sub(r"//([^/:@]+):[^/@]*@", r"//\1:***@", url)
 
 
-def fetch_frame(url: str, token: str = "") -> np.ndarray:
-    """One JPEG / PNG snapshot over http(s). Bearer token (RoboOS), or user:pass@ in the URL
-    (basic or digest, like most IP cameras). The certificate is not checked (CAMERA_VERIFY=1 does)."""
+def http_open(url: str, token: str = "", data: bytes | None = None, timeout: float = 15):
+    """Open an http(s) URL like a camera: Bearer token (RoboOS) or user:pass@ in the URL (basic or digest),
+    the certificate not checked (CAMERA_VERIFY=1 does). data = POST body."""
     u = urllib.parse.urlsplit(url)
     if u.scheme not in ("http", "https"):
         raise RuntimeError("camera: the URL must start with http:// or https://")
@@ -272,11 +273,18 @@ def fetch_frame(url: str, token: str = "") -> np.ndarray:
         pm = urllib.request.HTTPPasswordMgrWithDefaultRealm()
         pm.add_password(None, url, urllib.parse.unquote(u.username), urllib.parse.unquote(u.password or ""))
         handlers += [urllib.request.HTTPBasicAuthHandler(pm), urllib.request.HTTPDigestAuthHandler(pm)]
-    req = urllib.request.Request(url, headers={"User-Agent": "robo-face"})
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": "robo-face"})
+    if data is not None:
+        req.add_header("Content-Type", "application/json")
     if token:
         req.add_header("Authorization", "Bearer " + token)
+    return urllib.request.build_opener(*handlers).open(req, timeout=timeout)
+
+
+def fetch_frame(url: str, token: str = "") -> np.ndarray:
+    """One JPEG / PNG snapshot over http(s) (see http_open)."""
     try:
-        with urllib.request.build_opener(*handlers).open(req, timeout=15) as r:
+        with http_open(url, token) as r:
             data = r.read(30 << 20)
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"camera: HTTP {e.code} {e.reason}") from None
@@ -338,7 +346,8 @@ class StreamReader:
 
 
 class Camera:
-    def __init__(self, cid: str, url: str, token: str = "", triggers=(), name: str = "", source: str = "web"):
+    def __init__(self, cid: str, url: str, token: str = "", triggers=(), name: str = "", source: str = "web",
+                 photo_topic: str = ""):
         if not CAM_ID.match(cid):
             raise ValueError("camera id: 1-24 of a-z 0-9 _ -")
         scheme = urllib.parse.urlsplit(url).scheme
@@ -347,6 +356,12 @@ class Camera:
         self.id, self.url, self.token, self.source = cid, url, token, source
         self.name = " ".join(str(name).split())[:40] or cid
         self.triggers = [t.strip() for t in triggers if t.strip()]
+        self.photo_topic = photo_topic.strip()            # MQTT topic where the doorbell sends ITS photo of a ring
+        if any(c in self.photo_topic for c in "+#"):
+            raise ValueError("photo topic: one exact topic (no + or #)")
+        self.photo_cv = threading.Condition()
+        self.photo_at = 0.0                               # when the last doorbell photo arrived
+        self.photo: np.ndarray | None = None
         self.stream = scheme.startswith("rtsp")
         self.reader: StreamReader | None = None
         self.rlock = threading.Lock()
@@ -370,10 +385,35 @@ class Camera:
     def public(self) -> dict:
         return {"id": self.id, "name": self.name, "url": mask_url(self.url), "token": bool(self.token),
                 "triggers": self.triggers, "source": self.source, "busy": self.busy.locked(),
-                "error": self.last_error}
+                "error": self.last_error, "photo_topic": self.photo_topic,
+                "photo_age": int(time.time() - self.photo_at) if self.photo_at else None,
+                "board": self.board_url() is not None}
 
     def saved(self) -> dict:
-        return {"id": self.id, "name": self.name, "url": self.url, "token": self.token, "triggers": self.triggers}
+        return {"id": self.id, "name": self.name, "url": self.url, "token": self.token, "triggers": self.triggers,
+                "photo_topic": self.photo_topic}
+
+    def got_photo(self, img: np.ndarray) -> None:
+        with self.photo_cv:
+            self.photo, self.photo_at = img, time.time()
+            self.photo_cv.notify_all()
+
+    def wait_photo(self, since: float, until: float) -> np.ndarray | None:
+        """The doorbell's photo that arrived after `since` (the trigger), waiting at most until `until`."""
+        with self.photo_cv:
+            while self.photo_at < since:
+                left = until - time.time()
+                if left <= 0:
+                    return None
+                self.photo_cv.wait(left)
+            return self.photo
+
+    def board_url(self) -> str | None:
+        """A RoboOS board (URL .../api/camera.jpg or .mjpg) -> its /api/doorbell, else None."""
+        u = urllib.parse.urlsplit(self.url)
+        if u.scheme in ("http", "https") and re.search(r"/api/camera\.(jpg|mjpg)$", u.path):
+            return urllib.parse.urlunsplit((u.scheme, u.netloc, u.path.rsplit("/", 1)[0] + "/doorbell", "", ""))
+        return None
 
 
 class Cameras:
@@ -386,19 +426,21 @@ class Cameras:
         self.cams: dict[str, Camera] = {}
         if env("CAMERA_URL"):
             self._add(Camera("door", env("CAMERA_URL"), env("CAMERA_TOKEN"),
-                             env("TRIGGER_TOPICS", "door/gong").split(","), env("CAMERA_NAME", "Door"), "stack"))
-        # CAMERAS="garden|https://board2/api/camera.jpg|token|garden/gong;gate|rtsp://u:p@cam/stream1||gate/bell"
+                             env("TRIGGER_TOPICS", "door/gong").split(","), env("CAMERA_NAME", "Door"), "stack",
+                             env("PHOTO_TOPIC")))
+        # CAMERAS="garden|https://board2/api/camera.jpg|token|garden/gong|Garden|roboos/board2/camera;gate|rtsp://u:p@cam/stream1||gate/bell"
         for item in env("CAMERAS").replace("\n", ";").split(";"):
             if item.strip():
-                f = [x.strip() for x in item.split("|")] + ["", "", "", ""]
+                f = [x.strip() for x in item.split("|")] + ["", "", "", "", ""]
                 try:
-                    self._add(Camera(f[0], f[1], f[2], f[3].split(","), f[4] or f[0], "stack"))
+                    self._add(Camera(f[0], f[1], f[2], f[3].split(","), f[4] or f[0], "stack", f[5]))
                 except ValueError as e:
                     log.error("CAMERAS %s: %s", f[0], e)
         try:
             for c in json.loads(path.read_text()):
                 if c.get("id") not in self.cams:
-                    self._add(Camera(c["id"], c["url"], c.get("token", ""), c.get("triggers", []), c.get("name", ""), "web"))
+                    self._add(Camera(c["id"], c["url"], c.get("token", ""), c.get("triggers", []), c.get("name", ""), "web",
+                                     c.get("photo_topic", "")))
         except FileNotFoundError:
             pass
         except (ValueError, KeyError, TypeError) as e:
@@ -444,7 +486,7 @@ class Cameras:
             trig = d.get("triggers", [])
             if isinstance(trig, str):
                 trig = trig.split(",")
-            cam = Camera(cid, url, token, trig, d.get("name", ""), "web")
+            cam = Camera(cid, url, token, trig, d.get("name", ""), "web", str(d.get("photo_topic", "")))
             self.cams[cid] = cam
             self._save()
             return cam
@@ -464,6 +506,12 @@ class Cameras:
     def triggers(self) -> set[str]:
         return {t for c in self.all() for t in c.triggers}
 
+    def photo_topics(self) -> set[str]:
+        return {c.photo_topic for c in self.all() if c.photo_topic}
+
+    def for_photo(self, topic: str) -> list[Camera]:
+        return [c for c in self.all() if c.photo_topic == topic]
+
 
 # ---------------------------------------------------------------------------------------
 # recognition
@@ -477,7 +525,7 @@ class Service:
         self.last_error = ""
         self.mqtt = None
 
-    def trigger(self, cam: Camera, why: str) -> bool:
+    def trigger(self, cam: Camera, why: str, ring: bool = False) -> bool:
         """Start a recognition on one camera (MQTT / button) in its own thread.
         A camera that is busy, or was triggered less than COOLDOWN s ago, ignores it."""
         now = time.time()
@@ -490,28 +538,24 @@ class Service:
             if Cfg.delay > 0:
                 time.sleep(Cfg.delay)
             try:
-                self.recognize(cam, why)
+                self.recognize(cam, why, ring_at=now if ring else 0.0)
             except Exception as e:          # keep going
                 log.exception("recognize failed")
                 cam.last_error = str(e)
         threading.Thread(target=job, name=f"rec-{cam.id}", daemon=True).start()
         return True
 
-    def recognize(self, cam: Camera | None, why: str, image: np.ndarray | None = None) -> dict:
-        """Look at FRAMES frames of a camera (or the given image) and report who is there."""
+    def recognize(self, cam: Camera | None, why: str, image: np.ndarray | None = None, ring_at: float = 0.0) -> dict:
+        """Look at FRAMES frames of a camera (or the given image) and report who is there.
+        ring_at = a ring triggered at that time: the doorbell's own MQTT photo (photo_topic) is used too."""
         with (cam.busy if cam else self.upload_lock):
             t0 = time.time()
-            best = None                                  # (rank, frame, faces)
+            best = None                                  # (rank, frame, faces, source)
             errors = []
-            n = 1 if image is not None else max(1, Cfg.frames)
-            for k in range(n):
-                if k:
-                    time.sleep(Cfg.frame_gap)
-                try:
-                    frame = image if image is not None else cam.grab()
-                except RuntimeError as e:
-                    errors.append(str(e))
-                    continue
+
+            def look(frame: np.ndarray, src: str) -> bool:
+                """Rank one frame; True = sure enough, stop."""
+                nonlocal best
                 faces = self.engine.faces(frame)
                 for f in faces:
                     f["name"], f["score"] = self.store.match(f["feat"])
@@ -520,9 +564,34 @@ class Service:
                 rank = (1 if known else 0, max(known) if known else 0.0, len(faces),
                         max((f["box"][2] for f in faces), default=0))
                 if best is None or rank > best[0]:
-                    best = (rank, frame, faces)
-                if known and max(known) >= Cfg.threshold + 0.1:
+                    best = (rank, frame, faces, src)
+                return bool(known) and max(known) >= Cfg.threshold + 0.1
+
+            use_photo = bool(cam and ring_at and cam.photo_topic and image is None)
+            sure = False
+            n = 1 if image is not None else max(1, Cfg.frames)
+            for k in range(n):
+                if use_photo and cam.photo_at >= ring_at:  # the doorbell's photo is already here: look at it first
+                    use_photo = False
+                    if look(cam.photo, "doorbell photo"):
+                        sure = True
+                        break
+                if k:
+                    time.sleep(Cfg.frame_gap)
+                try:
+                    frame = image if image is not None else cam.grab()
+                except RuntimeError as e:
+                    errors.append(str(e))
+                    continue
+                if look(frame, "camera"):
+                    sure = True
                     break                                # sure enough, stop early
+            if use_photo and not sure:                   # wait for the doorbell's photo (taken AT the press)
+                ph = cam.wait_photo(ring_at, ring_at + Cfg.photo_wait)
+                if ph is not None:
+                    look(ph, "doorbell photo")
+                else:
+                    log.info("%s: no doorbell photo on %s within %.0f s", cam.id, cam.photo_topic, Cfg.photo_wait)
             if best is None:
                 err = errors[-1] if errors else "no frame"
                 if cam:
@@ -531,7 +600,7 @@ class Service:
                        "camera": cam.id if cam else "", "error": err, "faces": [], "people": []}
                 self.publish(res, None, cam)
                 return res
-            _, frame, faces = best
+            _, frame, faces, src = best
             names = [f["name"] for f in faces if f["name"]]
             top = max((f for f in faces if f["name"]), key=lambda f: f["score"], default=None)
             ev = {
@@ -545,6 +614,7 @@ class Service:
                 "people": sorted(set(names)),
                 "unknown": sum(1 for f in faces if not f["name"]),
                 "faces": [{"box": f["box"], "name": f["name"] or "", "score": round(f["score"], 3)} for f in faces],
+                "source": src,
                 "ms": int((time.time() - t0) * 1000),
             }
             shown = self.draw(frame, faces)
@@ -555,6 +625,33 @@ class Service:
                      ev["score"], len(faces), ev["ms"])
             self.publish(ev, shown, cam)
             return ev
+
+    def simulate_ring(self, cam: Camera) -> dict:
+        """'Ring (test)': a RoboOS board rings for real (POST /api/doorbell: gong, photo, MQTT - and its trigger
+        topic starts the recognition here); otherwise the trigger topic is published, or the ring runs here."""
+        bu = cam.board_url()
+        if bu:
+            try:
+                with http_open(bu, cam.token, b'{"cmd":"ring"}', timeout=10) as r:
+                    r.read(4096)
+                log.info("%s: simulated ring on the board %s", cam.id, mask_url(bu))
+                if not cam.triggers or not (self.mqtt and self.mqtt.connected):   # nothing would start us
+                    self.trigger(cam, "simulated ring", ring=True)
+                return {"ok": True, "how": "board"}
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403):
+                    raise RuntimeError(f"the board refused the ring: HTTP {e.code} (API token?)") from None
+                if e.code != 404:                         # 404 = an older kernel without /api/doorbell
+                    raise RuntimeError(f"the board: HTTP {e.code} {e.reason}") from None
+            except (urllib.error.URLError, OSError) as e:
+                raise RuntimeError(f"the board: {getattr(e, 'reason', e)}") from None
+        if cam.triggers and self.mqtt and self.mqtt.connected and not any(c in cam.triggers[0] for c in "+#"):
+            self.mqtt.c.publish(cam.triggers[0], "ring (test)")
+            return {"ok": True, "how": "mqtt", "topic": cam.triggers[0]}
+        cam.last_trigger = 0.0                           # a test press is not held back by the cooldown
+        if not self.trigger(cam, "simulated ring", ring=True):
+            raise RuntimeError("busy")
+        return {"ok": True, "how": "here"}
 
     def live(self, cam: Camera) -> tuple[bytes, str]:
         """Live view for the web page: a fresh camera frame with the faces marked, plus a short
@@ -643,7 +740,7 @@ class Mqtt:
         """(Re)subscribe the trigger topics and announce the cameras after a change."""
         if not self.connected:
             return
-        want = self.svc.cams.triggers() | {f"{self.b}/cmd", f"{self.b}/+/cmd"}
+        want = self.svc.cams.triggers() | self.svc.cams.photo_topics() | {f"{self.b}/cmd", f"{self.b}/+/cmd"}
         for t in self.subs - want:
             self.c.unsubscribe(t)
         for t in want - self.subs:
@@ -654,6 +751,17 @@ class Mqtt:
 
     def on_message(self, _c, _u, msg):
         cams = self.svc.cams
+        pcams = cams.for_photo(msg.topic)
+        if pcams:                                        # the doorbell's photo (retained = an old one: skipped)
+            if not msg.retain:
+                img = cv2.imdecode(np.frombuffer(msg.payload, np.uint8), cv2.IMREAD_COLOR)
+                if img is None:
+                    log.warning("MQTT %s: not a picture (%d bytes)", msg.topic, len(msg.payload))
+                else:
+                    for cam in pcams:
+                        cam.got_photo(img)
+            if msg.topic not in cams.triggers():
+                return
         pay = msg.payload.decode(errors="replace").strip()
         parts = msg.topic.split("/")
         try:
@@ -672,7 +780,7 @@ class Mqtt:
             log.warning("MQTT %s: no such camera", msg.topic)
             return
         for cam in cams.for_topic(msg.topic):
-            self.svc.trigger(cam, f"mqtt {msg.topic}")
+            self.svc.trigger(cam, f"mqtt {msg.topic}", ring=True)
 
     def result(self, ev: dict, shown: np.ndarray | None, cam: Camera | None) -> None:
         js = json.dumps(ev, ensure_ascii=False)
@@ -826,6 +934,8 @@ class Web(BaseHTTPRequestHandler):
                 if s.mqtt:
                     s.mqtt.refresh()
                 return self.json({"ok": True, "camera": cam.public()})
+            if method == "POST" and len(p) == 4 and p[:2] == ["api", "cameras"] and p[3] == "ring":
+                return self.json(s.simulate_ring(s.cams.get(p[2])))
             if method == "DELETE" and len(p) == 3 and p[:2] == ["api", "cameras"]:
                 s.cams.delete(p[2])
                 if s.mqtt:

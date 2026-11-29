@@ -14,12 +14,16 @@ services:
     environment:
       CAMERA_URL: ${CAMERA_URL:-}
       CAMERA_TOKEN: ${CAMERA_TOKEN:-}
+      CAMERA_NAME: ${CAMERA_NAME:-Door}
+      # the doorbell's own photo of a ring (RoboOS: roboos/<board name>/camera), used besides FRAMES
+      PHOTO_TOPIC: ${PHOTO_TOPIC:-}
+      PHOTO_WAIT: ${PHOTO_WAIT:-8}
       MQTT_HOST: ${MQTT_HOST:-}
       MQTT_PORT: ${MQTT_PORT:-1883}
       MQTT_USER: ${MQTT_USER:-}
       MQTT_PASS: ${MQTT_PASS:-}
       TRIGGER_TOPICS: ${TRIGGER_TOPICS:-door/gong}
-      # more cameras (or add them on the web page): id|url|token|topics|name;...
+      # more cameras (or add them on the web page): id|url|token|topics|name|photo topic;...
       CAMERAS: ${CAMERAS:-}
       THRESHOLD: ${THRESHOLD:-0.40}
       FRAMES: ${FRAMES:-4}

@@ -624,7 +624,14 @@ static void ae_step(u32 mean)
         int step = (s_flicker == 60 ? 83333 : 100000) / LINE_US10;   /* in whole 10 / 8.3 ms steps = no beat */
         if (step > 0 && step <= ae_maxl) {
             int e2 = e < step ? step : e / step * step;     /* 0.113: never shorter than one period (owner: fixed 10 ms */
-            g = (int)((u64)g * e / e2); e = e2;              /* stopped the blinking) - a bright scene lowers the gain */
+            int g2 = (int)((u64)g * e / e2);                 /* stopped the blinking) - a bright scene lowers the gain */
+            if (g2 >= 16) { g = g2; e = e2; }
+            else if (e2 > e) {                               /* 0.151: even 1x gain is too bright at one period (sun on */
+                e = (int)((u64)e * g / 16);                  /* the scene - owner: overexposed at noon): go shorter, the */
+                if (e < 2) e = 2;                            /* sunlight drowns any lamp flicker anyway */
+                if (e > step) e = step;
+                g = 16;
+            } else { g = g2; e = e2; }
         }
     }
     if (g < 16) g = 16;
