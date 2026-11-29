@@ -27,6 +27,10 @@
  * (`led <pin>`: on while ringing, 0.5 s on a radar visit, 0.5 s at boot), own MQTT topics as the old program
  * sent them (`ring_topic` / `ring_payload` at once on a press, `move_topic` / `move_payload` on a radar visit;
  * absolute topics, sent besides the usual <base>/... ones) and `radar_hold` seconds between radar visits.
+ *
+ * 0.151: a simulated press from the network (owner: test the whole chain without walking to the door):
+ * POST /api/doorbell and MQTT <base>/set/doorbell (Home Assistant button "Ring (test)") only set a flag on
+ * core 1; doorbell_poll (core 0) then rings exactly like the button (also with the button watch off).
  */
 #include "kernel.h"
 #include "sd.h"
@@ -47,6 +51,7 @@ static u64 next_dist;
 static int led_pin, radar_hold = 30;                      /* 0.149 */
 static char ring_topic[48], ring_payload[48], move_topic[48], move_payload[48];
 static u64 led_off_at;
+static volatile int ring_req;                             /* 0.151: set by core 1 (web / MQTT) */
 
 static void scopy(char *d, const char *s, int max) { int i = 0; for (; s[i] && i < max - 1; i++) d[i] = s[i]; d[i] = 0; }
 
@@ -144,6 +149,21 @@ static void led(int on_, int ms)
 
 void doorbell_boot(void) { load(); if (!dist_echo || dist_echo == dist_trig) dist_trig = 0; setup_pin(); led(1, 500); }
 int doorbell_enabled(void) { return on; }
+void doorbell_ring_request(void) { ring_req = 1; }        /* 0.151: any core */
+int doorbell_web_json(char *o, int max)                   /* 0.151: GET /api/doorbell (core 1: plain fields only) */
+{
+    int n = 0;
+#define DJ(x) do { for (const char *q_ = (x); *q_ && n < max - 1; q_++) o[n++] = *q_; } while (0)
+    char num[12]; int k = 0; u32 v = rings; char t[12]; int tk = 0;
+    do t[tk++] = (char)('0' + v % 10); while ((v /= 10)); while (tk) num[k++] = t[--tk]; num[k] = 0;
+    DJ("{\"enabled\":"); DJ(on ? "true" : "false"); DJ(",\"busy\":"); DJ(busy || ring_req ? "true" : "false");
+    DJ(",\"rings\":"); DJ(num); DJ(",\"last\":\""); DJ(last_when); DJ("\",\"photo\":\""); DJ(last_photo); DJ("\",\"note\":\"");
+    for (const char *q = last_note; *q && n < max - 4; q++) if (*q != '"' && *q != '\\') o[n++] = *q;
+    DJ("\"}\n");
+#undef DJ
+    o[n] = 0;
+    return n;
+}
 int doorbell_pin(void) { if (!loaded) load(); return on ? pin : -1; }   /* 0.131: for the alarm's pin check */
 int doorbell_radar(void) { return radar_pin || dist_trig; }
 
@@ -233,7 +253,15 @@ static void ring(void)
 void doorbell_poll(void)
 {
     if (led_off_at && timer_us() >= led_off_at) { led_off_at = 0; if (led_pin) gpio_set(led_pin, 0); }
-    if ((!on && !radar_pin && !dist_trig) || busy || io_held()) return;
+    if (busy || io_held()) return;
+    if (ring_req) {                                        /* 0.151: simulated press (web / MQTT / HA) */
+        if (!loaded) load();
+        ring_req = 0;
+        con_color(COL_CYAN); kprintf("\n[DOORBELL] simulated press (network)"); con_color(COL_DEFAULT);
+        ring();
+        return;
+    }
+    if (!on && !radar_pin && !dist_trig) return;
     u64 t = timer_us();
     if (t < next_poll) return;
     next_poll = t + 10000;
@@ -340,6 +368,7 @@ void doorbell_cmd(int argc, char **argv)
                 "       doorbell photo on|off    save the photo on the card (/CAM/<date>/)\n"
                 "       doorbell mqtt on|off     photo + ring event to Home Assistant (MQTT)\n"
                 "       doorbell test            ring now, as if the button was pressed\n"
+                "                                (from the network: POST /api/doorbell, MQTT <base>/set/doorbell)\n"
                 "       doorbell radar <pin>|off radar / PIR output (high = someone there): photo when someone comes\n"
                 "       doorbell radar photo on|off   that photo on the card (/CAM/<date>/)\n"
                 "       doorbell radar mqtt on|off    that photo to Home Assistant too\n"

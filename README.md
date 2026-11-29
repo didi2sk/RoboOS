@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.150**
+Current version: **0.151**
 
 ## Supported boards
 
@@ -547,6 +547,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.148: door intercom over the web (`intercom`, page `/door`): INMP441 microphone + MAX98357A speaker on I2S - listen to the door and hold to talk from the phone's browser.
 0.149: doorbell: a status LED (`doorbell led`), own MQTT topics like an old program used (`doorbell topic ring|move`), `doorbell radar hold` - so RoboOS can replace an existing doorbell without changing Home Assistant.
 0.150: MJPEG camera stream `/api/camera.mjpg` (Frigate, VLC, Home Assistant, ffmpeg).
+0.151: simulated doorbell press from the network (`POST /api/doorbell`, MQTT `<base>/set/doorbell`, Home Assistant button "Ring (test)"); FIX camera: with `cam flicker 50|60` strong sunlight was overexposed (the exposure never went below 10 ms) - now it goes shorter once the gain is already at 1x.
 0.143: FIX Pi 3B+: straight to a 100 Mbit board (Pi 3B) it said `link up, 1000 Mbit` and set its MAC to 1000 while the wire ran at 100 = nothing got through; 1000 is now taken only when the 1000BASE-T receivers report OK.
 0.142: Pi 3B+: the LEDs on the network jack are switched on (RoboOS never enabled them); `net` shows what the PHY sees (link, auto-negotiation, what the other side offers, 1000 Mbit).
 0.141: FIX: while WiFi carried the traffic, a cable plugged in was never noticed (the link was only checked while frames were read from the cable) - so cable + WiFi (0.140) did not use the cable.
@@ -996,7 +997,7 @@ cam quality 85          JPEG quality 10 .. 100
 cam sharpness 30        sharpening 0 .. 200 % (0.110, default 30)
 cam denoise on|off      noise reduction (0.115): small differences from the neighbours are smoothed, edges stay
 cam stamp on|off        date + time in the corner of photos and videos (0.119, default on; needs the clock: NTP / time set)
-cam flicker 50          mains frequency of the lamps 50|60|off: exposure in whole 10 ms steps, never shorter = no flicker (0.110/0.113)
+cam flicker 50          mains frequency of the lamps 50|60|off: exposure in whole 10 ms steps = no flicker (0.110/0.113); in sunlight shorter (0.151)
 cam defaults            all back to the defaults
 ```
 
@@ -1070,7 +1071,7 @@ doorbell on 6               watch the button on GPIO6 (button to GND, internal p
 doorbell sound gong         or off, or /SOUNDS/DINGDONG.WAV
 doorbell photo on|off       photo on the card
 doorbell mqtt on|off        photo + ring to Home Assistant
-doorbell test               ring now
+doorbell test               ring now (from the network: POST /api/doorbell or MQTT <base>/set/doorbell)
 doorbell radar 17           radar output on GPIO17 (doorbell radar off = none)
 doorbell radar photo on     radar photo on the card
 doorbell radar mqtt on      radar photo to Home Assistant too (default off)

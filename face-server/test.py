@@ -39,6 +39,20 @@ def check(what, ok, extra=""):
 class Cam(BaseHTTPRequestHandler):
     picture = "person_a2.jpg"
     hits = 0
+    rings = 0
+
+    def do_POST(self):                                    # the board's simulated press: gong topic, then its photo
+        if self.path != "/api/doorbell" or self.headers.get("Authorization") != "Bearer " + TOKEN:
+            self.send_response(401 if self.path == "/api/doorbell" else 404); self.end_headers(); return
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        Cam.rings += 1
+        self.send_response(202); self.send_header("Content-Length", "2"); self.end_headers(); self.wfile.write(b"{}")
+
+        def board():
+            subprocess.run(["mosquitto_pub", "-p", str(MQ), "-t", "door/gong", "-m", "motion_detected"])
+            time.sleep(1.0)
+            subprocess.run(["mosquitto_pub", "-p", str(MQ), "-t", "roboos/test/camera", "-r", "-f", str(PICS / "person_a1.jpg")])
+        threading.Thread(target=board, daemon=True).start()
 
     def log_message(self, *a):
         pass
@@ -109,7 +123,7 @@ def main():
     envv = dict(os.environ, DATA_DIR=str(TMP / "data"), MODEL_DIR=str(MODELS),
                 CAMERA_URL=f"https://127.0.0.1:{CAM}/api/camera.jpg", CAMERA_TOKEN=TOKEN,
                 MQTT_HOST="127.0.0.1", MQTT_PORT=str(MQ), WEB_PORT=str(WEB), FRAMES="2", FRAME_GAP="0.2",
-                COOLDOWN="1")
+                COOLDOWN="1", PHOTO_TOPIC="roboos/test/camera", PHOTO_WAIT="5")
     app = subprocess.Popen([sys.executable, HERE / "face.py"], env=envv, stdout=open(TMP / "app.log", "wb"),
                            stderr=subprocess.STDOUT)
     try:
@@ -161,6 +175,28 @@ def main():
         time.sleep(3)
         check("per-camera topics (door)", b"roboface/door/name Druhy" in log and b"homeassistant/sensor/robo_face_door/name/config" in log)
 
+        # simulated ring: the board rings, the camera now sees a stranger, the doorbell's photo shows Robo Skola
+        Cam.picture = "other.jpg"
+        time.sleep(1.5)
+        st, r = http("POST", "/api/cameras/door/ring")
+        check("Ring (test) -> the board's /api/doorbell", st == 200 and r.get("how") == "board" and Cam.rings == 1, r)
+        time.sleep(6)
+        st, s = http("GET", "/api/state")
+        e0 = s["events"][0]
+        check("ring used the doorbell's MQTT photo", e0["name"] == "Robo Škola" and e0.get("source") == "doorbell photo",
+              f"{e0['name']} {e0.get('source')} {e0['trigger']}")
+        dc = next(c for c in s["cameras"] if c["id"] == "door")
+        check("camera shows the photo topic + age", dc["photo_topic"] == "roboos/test/camera" and dc["photo_age"] is not None and dc["board"], dc)
+        n0 = len(s["events"])
+        time.sleep(1.5)
+        subprocess.run(["mosquitto_pub", "-p", str(MQ), "-t", "door/gong", "-m", "x"], check=True)   # retained photo = old
+        time.sleep(8)
+        st, s = http("GET", "/api/state")
+        e0 = s["events"][0]
+        check("an old (retained) photo is not used", len(s["events"]) == n0 + 1 and e0["name"] == "unknown" and e0.get("source") == "camera",
+              f"{e0['name']} {e0.get('source')}")
+        Cam.picture = "person_b.jpg"
+
         # a second camera added on the web: http with user:password (basic login)
         cam2 = {"id": "garden", "name": "Garden gate", "url": f"https://admin:p%40ss@127.0.0.1:{CAM}/basic.jpg",
                 "triggers": "garden/bell, gate/+"}
@@ -198,7 +234,7 @@ def main():
         st, s = http("GET", "/api/state")
         names = {p["name"]: len(p["samples"]) for p in s["people"]}
         check("people list", names == {"Druhy": 1, "Robo Škola": 1, "Tretí": 1}, names)
-        check("cooldown kept repeated rings out", sum(1 for e in s["events"] if e["trigger"] == "mqtt door/gong") <= 2,
+        check("cooldown kept repeated rings out", sum(1 for e in s["events"] if e["trigger"] == "mqtt door/gong") <= 4,   # 2 + the 2 ring tests
               [e["trigger"] for e in s["events"]])
         h0 = Cam.hits
         st, img = http("GET", "/api/live.jpg")

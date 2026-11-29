@@ -47,6 +47,9 @@ Pri aktualizácii daj v Portaineri pri stacku **Pull and redeploy**.
 | `THRESHOLD` | `0.40` | od akej podobnosti (0–1) sa tvár uzná; vyššie = prísnejšie |
 | `FRAMES` | `4` | koľko snímok sa pozrie pri jednom zazvonení (skončí skôr, keď si je istý) |
 | `FRAME_GAP` | `0.5` | sekundy medzi snímkami |
+| `CAMERA_NAME` | `Door` | meno kamery z `CAMERA_URL` (napr. `Vchod`) |
+| `PHOTO_TOPIC` | | MQTT téma, kam zvonček posiela SVOJU fotku zazvonenia (RoboOS: `roboos/<meno dosky>/camera`) - pri zazvonení sa pozrie aj na ňu |
+| `PHOTO_WAIT` | `8` | koľko sekúnd od zazvonenia čaká na fotku zo zvončeka |
 | `DELAY` | `0` | čakanie po zazvonení pred prvou snímkou |
 | `MIN_FACE` | `40` | menšie tváre (px) sa ignorujú |
 | `COOLDOWN` | `5` | ďalšie zazvonenie do toľkých sekúnd sa ignoruje |
@@ -75,7 +78,7 @@ Kamery z webu sa ukladajú do `/data/cameras.json`. Heslo v URL sa na stránke n
 
 RTSP prúd sa otvorí, až keď ho treba (zazvonenie alebo živý náhľad), a zavrie sa 20 s po poslednom použití (`RTSP_IDLE`). Prvý snímok trvá 1–2 s.
 
-**V stacku:** kamera z `CAMERA_URL` / `CAMERA_TOKEN` / `TRIGGER_TOPICS` má id `door`. Ďalšie kamery pridáš premennou `CAMERAS`, kde sú oddelené bodkočiarkou a polia zvislou čiarou `id|url|token|témy|meno`:
+**V stacku:** kamera z `CAMERA_URL` / `CAMERA_TOKEN` / `TRIGGER_TOPICS` má id `door`. Ďalšie kamery pridáš premennou `CAMERAS`, kde sú oddelené bodkočiarkou a polia zvislou čiarou `id|url|token|témy|meno|téma fotky`:
 
 ```
 CAMERAS=garden|https://192.168.1.105/api/camera.jpg|token2|garden/gong|Bránka;garage|rtsp://admin:heslo@192.168.1.50/stream1||garage/motion|Garáž
@@ -84,6 +87,15 @@ CAMERAS=garden|https://192.168.1.105/api/camera.jpg|token2|garden/gong|Bránka;g
 Tieto kamery sa menia len v stacku.
 
 Na stránke vyberieš kameru pri **Live**. Tlačidlá *Recognize now* a *Take from camera* použijú vybranú kameru.
+
+**Fotka zo zvončeka:** RoboOS pri zazvonení odfotí návštevu presne v okamihu stlačenia a pošle fotku na MQTT
+`roboos/<meno dosky>/camera`. Keď má kamera nastavenú túto tému (*doorbell photo topic* na webe, `PHOTO_TOPIC` alebo 6. pole v
+`CAMERAS`), Robo Face sa pri zazvonení pozrie okrem svojich `FRAMES` snímok aj na túto fotku (čaká na ňu najviac `PHOTO_WAIT` s)
+a vyberie najlepšiu tvár. Pri zazvonení vidíš *best: doorbell photo* alebo *best: camera*. Stará (retained) fotka sa nepoužije.
+
+**Ring (test):** tlačidlo pri *Recognize now* (vybraná kamera) a pri každej kamere. Pri doske RoboOS (URL `.../api/camera.jpg`)
+pošle `POST /api/doorbell`, takže doska naozaj zazvoní: gong, fotka, MQTT `door/gong`, udalosť do Home Assistant - celý reťazec
+ako pri stlačení (doska potrebuje RoboOS 0.151+). Pri inej kamere pošle jej prvú spúšťaciu MQTT tému, bez MQTT spustí rozpoznanie priamo.
 
 ## Učenie
 
@@ -145,7 +157,8 @@ actions:
 |---|---|
 | `GET /api/live.jpg?cam=<id>` | aktuálny obraz z kamery s orámovanými tvárami |
 | `GET /api/state` | ľudia, posledné zazvonenia, stav |
-| `POST /api/cameras` `{"id","name","url","token","triggers"}` | pridaj / zmeň kameru; `DELETE /api/cameras/<id>` zmaže |
+| `POST /api/cameras` `{"id","name","url","token","triggers","photo_topic"}` | pridaj / zmeň kameru; `DELETE /api/cameras/<id>` zmaže |
+| `POST /api/cameras/<id>/ring` | simulované zazvonenie (Ring (test)) |
 | `POST /api/recognize?cam=<id>` | rozpoznaj z kamery; s telom JPEG rozpozná tú fotku; `?url=` stiahne obrázok z adresy |
 | `POST /api/people` `{"name":…}` | pridaj osobu |
 | `POST /api/people/<meno>/photo` | telo = fotka |

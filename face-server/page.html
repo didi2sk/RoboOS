@@ -29,6 +29,7 @@ a{color:#7cf}
 <div id="lvw" style="display:none"><img id="lv" style="max-width:min(100%,720px);border:1px solid #333;background:#000;display:block" alt="">
 <div class="small" id="lvs"></div></div>
 <div class="row"><button class="big" onclick="recog()">Recognize now</button>
+<button class="big" onclick="ring()" title="as if someone pressed the doorbell: a RoboOS board rings for real (gong, photo, MQTT)">Ring (test)</button>
 <label><button onclick="document.getElementById('up').click()">Recognize a photo...</button>
 <input id="up" type="file" accept="image/*" style="display:none" onchange="recogFile(this)"></label></div>
 <div id="msg"></div>
@@ -50,10 +51,12 @@ or best of all the faces from real rings below (pick the name under the face).</
 <div class="row" style="margin-top:8px"><input id="cf_id" placeholder="id (garden)" size="10"><input id="cf_name" placeholder="name (Garden gate)" size="16">
 <input id="cf_url" placeholder="https://board/api/camera.jpg or rtsp://user:pass@cam/stream" size="44"></div>
 <div class="row" style="margin-top:6px"><input id="cf_token" type="password" placeholder="RoboOS API token (optional)" size="22">
-<input id="cf_trig" placeholder="MQTT trigger topics, comma separated (garden/gong)" size="40">
+<input id="cf_trig" placeholder="MQTT trigger topics, comma separated (garden/gong)" size="40"></div>
+<div class="row" style="margin-top:6px"><input id="cf_photo" placeholder="doorbell photo topic (roboos/&lt;board&gt;/camera, optional)" size="44">
 <button onclick="camSave()">Save</button><button onclick="camForm()">Clear</button></div>
 <div class="small" style="margin-top:6px">RoboOS board: <code>https://&lt;board&gt;/api/camera.jpg</code> + its API token. Other IP cameras: their snapshot URL with
-<code>user:password@</code> (basic or digest login), or an <code>rtsp://</code> stream. Cameras set in the stack (CAMERA_URL / CAMERAS) are changed there.</div></div>
+<code>user:password@</code> (basic or digest login), or an <code>rtsp://</code> stream.
+The doorbell photo topic: on a ring the photo the board takes at the press (MQTT <code>roboos/&lt;board name&gt;/camera</code>) is looked at too. Cameras set in the stack (CAMERA_URL / CAMERAS) are changed there.</div></div>
 <script>
 const $=id=>document.getElementById(id);
 let S={people:[],events:[],cameras:[]},cam=localStorage.getItem('rf_cam')||'';
@@ -78,11 +81,12 @@ function render(){
  if(!S.cameras.find(c=>c.id==cam))cam=S.cameras.length?S.cameras[0].id:'';
  if(document.activeElement!=$('camsel'))$('camsel').innerHTML=S.cameras.map(c=>'<option value="'+esc(c.id)+'"'+(c.id==cam?' selected':'')+'>'+esc(c.name)+'</option>').join('');
  $('cams').innerHTML=S.cameras.map(c=>'<div class="card"><div class="row"><b>'+esc(c.name)+'</b><span class="small">'+esc(c.id)+' &middot; '+esc(c.url)+(c.token?' &middot; token':'')+
-  ' &middot; triggers: '+(c.triggers.length?esc(c.triggers.join(', ')):'none')+' &middot; '+(c.source=='stack'?'from the stack':'added here')+'</span>'+
-  (c.source=='web'?'<button onclick="camEdit(\''+c.id+'\')">Edit</button><button onclick="camDel(\''+c.id+'\')">Delete</button>':'')+'</div>'+
+  ' &middot; triggers: '+(c.triggers.length?esc(c.triggers.join(', ')):'none')+
+  (c.photo_topic?' &middot; doorbell photo: '+esc(c.photo_topic)+(c.photo_age!=null?' ('+ago(c.photo_age)+')':' (none yet)'):'')+' &middot; '+(c.source=='stack'?'from the stack':'added here')+'</span>'+
+  '<button onclick="ring(\''+c.id+'\')">Ring (test)</button>'+(c.source=='web'?'<button onclick="camEdit(\''+c.id+'\')">Edit</button><button onclick="camDel(\''+c.id+'\')">Delete</button>':'')+'</div>'+
   (c.error?'<div class="small bad">'+esc(c.error)+'</div>':'')+'</div>').join('')||'<div class="small">no camera yet</div>';
  const e=S.events[0];
- $('last').innerHTML=e?'<img src="/img/events/'+e.id+'/frame.jpg"><div><div id="who">'+who(e)+'</div><div class="small">'+esc(e.time)+' &middot; '+esc(camName(e.camera))+' &middot; '+esc(e.trigger)+(e.ms!==undefined?' &middot; '+e.ms+' ms':'')+(e.score?' &middot; score '+e.score:'')+'</div></div>':'<div class="small">no ring yet</div>';
+ $('last').innerHTML=e?'<img src="/img/events/'+e.id+'/frame.jpg"><div><div id="who">'+who(e)+'</div><div class="small">'+esc(e.time)+' &middot; '+esc(camName(e.camera))+' &middot; '+esc(e.trigger)+(e.source?' &middot; best: '+esc(e.source):'')+(e.ms!==undefined?' &middot; '+e.ms+' ms':'')+(e.score?' &middot; score '+e.score:'')+'</div></div>':'<div class="small">no ring yet</div>';
  $('people').innerHTML=S.people.map(p=>'<div class="card"><div class="row"><b>'+esc(p.name)+'</b><span class="small">'+p.samples.length+' faces</span>'+
   '<button onclick="pick(\''+esc(p.name)+'\')">Add photos...</button><button onclick="snap(\''+esc(p.name)+'\')">Take from camera</button>'+
   '<button onclick="delPerson(\''+esc(p.name)+'\')">Delete</button></div><div class="thumbs">'+
@@ -93,6 +97,10 @@ function render(){
    (f.taught?'<span class="small ok">taught: '+esc(f.taught)+'</span>':'<select onchange="assign(this,\''+e.id+'\','+i+')">'+opts('')+'</select>')+'</div>').join('')+
   '</div><button onclick="delEvent(\''+e.id+'\')">Delete</button></div></div>').join('')||'<div class="small">no rings yet</div>';}
 async function load(){try{S=await call('GET','/api/state');render();}catch(e){msg(e.message);}}
+function ago(s){return s<60?s+' s ago':s<3600?Math.floor(s/60)+' min ago':Math.floor(s/3600)+' h ago';}
+async function ring(id){id=id||cam;msg('ringing...');try{const j=await call('POST','/api/cameras/'+enc(id)+'/ring');
+ msg(j.how=='board'?'the board rings - the result comes in a few seconds':j.how=='mqtt'?'sent '+j.topic+' - the result comes in a few seconds':'ring started here');}catch(e){msg(e.message);}
+ setTimeout(load,4000);setTimeout(load,10000);}
 async function recog(){msg('recognizing...');try{await call('POST','/api/recognize'+camQ());msg('');}catch(e){msg(e.message);}load();}
 async function recogFile(inp){const f=inp.files[0];inp.value='';if(!f)return;msg('recognizing the photo...');
  try{await call('POST','/api/recognize',f,'application/octet-stream');msg('');}catch(e){msg(e.message);}load();}
@@ -108,9 +116,9 @@ async function assign(sel,id,i){let n=sel.value;if(!n)return;if(n=='+'){n=prompt
  try{await call('POST','/api/events/'+id+'/assign',JSON.stringify({face:i,name:n}));msg('taught: '+n);}catch(e){msg(e.message);}load();}
 function camForm(c){c=c||{};$('cfh').textContent=c.id?'Edit camera '+c.id:'Add a camera';$('cf_id').value=c.id||'';$('cf_id').disabled=!!c.id;
  $('cf_name').value=c.name||'';$('cf_url').value=c.url||'';$('cf_token').value='';$('cf_token').placeholder=c.token?'(token kept - type a new one to change)':'RoboOS API token (optional)';
- $('cf_trig').value=(c.triggers||[]).join(', ');}
+ $('cf_trig').value=(c.triggers||[]).join(', ');$('cf_photo').value=c.photo_topic||'';}
 function camEdit(id){camForm(S.cameras.find(c=>c.id==id));$('cf_name').focus();}
-async function camSave(){const d={id:$('cf_id').value.trim().toLowerCase(),name:$('cf_name').value.trim(),url:$('cf_url').value.trim(),triggers:$('cf_trig').value};
+async function camSave(){const d={id:$('cf_id').value.trim().toLowerCase(),name:$('cf_name').value.trim(),url:$('cf_url').value.trim(),triggers:$('cf_trig').value,photo_topic:$('cf_photo').value.trim()};
  if($('cf_token').value)d.token=$('cf_token').value;
  try{await call('POST','/api/cameras',JSON.stringify(d));msg('camera saved');camForm();cam=d.id;}catch(e){msg(e.message);}load();}
 async function camDel(id){if(!confirm('Delete camera '+id+'? (its rings stay)'))return;try{await call('DELETE','/api/cameras/'+enc(id));}catch(e){msg(e.message);}load();}
