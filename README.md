@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.151**
+Current version: **0.152**
 
 ## Supported boards
 
@@ -548,6 +548,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.149: doorbell: a status LED (`doorbell led`), own MQTT topics like an old program used (`doorbell topic ring|move`), `doorbell radar hold` - so RoboOS can replace an existing doorbell without changing Home Assistant.
 0.150: MJPEG camera stream `/api/camera.mjpg` (Frigate, VLC, Home Assistant, ffmpeg).
 0.151: simulated doorbell press from the network (`POST /api/doorbell`, MQTT `<base>/set/doorbell`, Home Assistant button "Ring (test)"); FIX camera: with `cam flicker 50|60` strong sunlight was overexposed (the exposure never went below 10 ms) - now it goes shorter once the gain is already at 1x.
+0.152: web terminal: the board's shell in the browser (page `/term`, `GET|POST /api/term`, admin) - the same console as HDMI/UART, with colours, history and the full-screen editor.
 0.143: FIX Pi 3B+: straight to a 100 Mbit board (Pi 3B) it said `link up, 1000 Mbit` and set its MAC to 1000 while the wire ran at 100 = nothing got through; 1000 is now taken only when the 1000BASE-T receivers report OK.
 0.142: Pi 3B+: the LEDs on the network jack are switched on (RoboOS never enabled them); `net` shows what the PHY sees (link, auto-negotiation, what the other side offers, 1000 Mbit).
 0.141: FIX: while WiFi carried the traffic, a cable plugged in was never noticed (the link was only checked while frames were read from the cable) - so cable + WiFi (0.140) did not use the cable.
@@ -674,6 +675,17 @@ board needs the time for that (NTP or `time set`). `update get -k` (or the word 
 (the old one as KERNEL8.BAK), reboot, and the page waits until the board answers again. "force" reinstalls the same or an
 older version. Needs the token or an admin login like the other pages. API: `GET /api/kernel` (state, message, available),
 `POST /api/kernel` `{"cmd":"check"}` / `{"cmd":"install","force":false}`.
+
+### Web terminal (0.152)
+
+The board's shell in the browser - for a board without a keyboard or a screen (there is no SSH): open
+**https://&lt;board&gt;/term** (link "Terminal" on the home page). It is the same console as HDMI / UART: what you type
+there appears here and the other way round. Arrows, history, Tab, Ctrl+C and the full-screen editor (`edit`) work;
+on a phone type into the line under the screen and use the buttons (Ctrl+C, Esc, Tab, arrows). **Fit** shrinks the
+board's whole screen into the window, A- / A+ change the font. Needs the API token or an admin login (it can do
+everything), like the other pages; with HTTPS on only over https. API: `GET /api/term?from=N` (first line
+`next cols rows`, then the console bytes with escape sequences; the board keeps the last 32 KB), `POST /api/term`
+(body = keys, e.g. `ls\r`).
 
 ### Users: a login for the web page and the API (optional)
 

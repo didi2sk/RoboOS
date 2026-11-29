@@ -549,6 +549,7 @@ static int build_home(char *dst, int max)
     card("/alarm", "Alarm", "state, arm / disarm, zones, keypad and cards, settings");
     card("/camera", "Camera", "live picture, photo, exposure, colours, IR light");
     if (intercom_enabled()) card("/door", "Door intercom", "listen to the door, hold to talk");
+    card("/term", "Terminal", "the board's shell in the browser (admin)");
     card("/microscope", "Photos &amp; videos", "the pictures in /CAM - view, download, delete");
     card("/files", "Files", "everything on the SD card");
     card("/update", "Update", "check GitHub for a new kernel and install it");
@@ -935,6 +936,25 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
                              c->req, (u32)n);
                 return 3;
             }
+            if (plen == -10) {                           /* 0.152: GET /api/term?from=N - console output (web terminal) */
+                char fv[16] = "";
+                long fr = -1;
+                if (query && qparam(query, "from", fv, sizeof(fv)) && fv[0] >= '0' && fv[0] <= '9') {
+                    fr = 0; for (int k = 0; fv[k] >= '0' && fv[k] <= '9'; k++) fr = fr * 10 + (fv[k] - '0');
+                }
+                int cols, rows; con_size(&cols, &rows);
+                char hl[48]; int hn = 0; u32 nx = 0;
+                /* body = "next cols rows\n" + the raw bytes (text + escape sequences) */
+                int n = term_read(c->req + 40, HTTP_REQ - 48, fr, &nx);
+                #define HNUM(v) do { char t_[12]; int k_ = 0; u32 x_ = (u32)(v); do t_[k_++] = (char)('0' + x_ % 10); while ((x_ /= 10)); while (k_) hl[hn++] = t_[--k_]; } while (0)
+                HNUM(nx); hl[hn++] = ' '; HNUM(cols); hl[hn++] = ' '; HNUM(rows); hl[hn++] = '\n';
+                #undef HNUM
+                char *b = c->req + 40 - hn;
+                for (int k = 0; k < hn; k++) b[k] = hl[k];
+                stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: application/octet-stream\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+                             b, (u32)(n + hn));
+                return 3;
+            }
             if (plen == -9) {                            /* 0.150: GET /api/camera.mjpg - pictures one after another */
                 c->mjpeg = 1;
                 plen = -2;
@@ -957,6 +977,10 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
     } else if (!strcmp(path, "/alarm")) {                /* 0.120: the alarm page */
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                      alarm_page, (u32)strlen(alarm_page));
+        return 3;
+    } else if (!strcmp(path, "/term")) {                 /* 0.152: web terminal page */
+        stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                     term_page, (u32)strlen(term_page));
         return 3;
     } else if (!strcmp(path, "/door")) {                 /* 0.148: the door intercom page */
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",

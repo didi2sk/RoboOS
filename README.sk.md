@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.151**
+Aktuálna verzia: **0.152**
 
 ## Podporované dosky
 
@@ -544,6 +544,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.149: zvonček: stavová LED (`doorbell led`), vlastné MQTT topicy ako mal starý program (`doorbell topic ring|move`), `doorbell radar hold` - RoboOS tak nahradí existujúci zvonček bez zmeny v Home Assistant.
 0.150: MJPEG prúd z kamery `/api/camera.mjpg` (Frigate, VLC, Home Assistant, ffmpeg).
 0.151: simulované stlačenie zvončeka zo siete (`POST /api/doorbell`, MQTT `<base>/set/doorbell`, tlačidlo "Ring (test)" v Home Assistant); OPRAVA kamery: s `cam flicker 50|60` bolo ostré slnko preexponované (expozícia nikdy nešla pod 10 ms) - teraz ide kratšie, keď je zisk už 1x.
+0.152: webový terminál: príkazový riadok dosky v prehliadači (stránka `/term`, `GET|POST /api/term`, admin) - tá istá konzola ako HDMI/UART, s farbami, históriou aj editorom na celú obrazovku.
 0.143: OPRAVA Pi 3B+: priamo s doskou na 100 Mbit (Pi 3B) hlásil `link up, 1000 Mbit` a nastavil MAC na 1000, hoci kábel bežal na 100 = nič neprešlo; 1000 sa teraz berie, len keď prijímače 1000BASE-T hlásia OK.
 0.142: Pi 3B+: LED na sieťovom konektore sa zapnú (RoboOS ich nikdy nezapínal); `net` ukáže, čo vidí PHY (linka, auto-negotiation, čo ponúka druhá strana, 1000 Mbit).
 0.141: OPRAVA: kým išla prevádzka cez WiFi, zapojený kábel sa nikdy nezistil (linka sa kontrolovala len pri čítaní rámcov z kábla) - preto kábel + WiFi (0.140) kábel nepoužil.
@@ -666,6 +667,16 @@ an update“ ukáže verziu na GitHube, „Install the update“ - doska si ju s
 reštartuje sa a stránka počká, kým doska znova odpovie. „force“ nainštaluje aj rovnakú alebo staršiu verziu. Treba token
 alebo admin prihlásenie ako na ostatných stránkach. API: `GET /api/kernel` (stav, správa, dostupná verzia),
 `POST /api/kernel` `{"cmd":"check"}` / `{"cmd":"install","force":false}`.
+
+### Webový terminál (0.152)
+
+Príkazový riadok dosky v prehliadači - pre dosku bez klávesnice a monitora (SSH nemá): otvor
+**https://&lt;doska&gt;/term** (odkaz "Terminal" na hlavnej stránke). Je to tá istá konzola ako HDMI / UART: čo napíšeš
+tam, je aj tu, a naopak. Fungujú šípky, história, Tab, Ctrl+C aj editor na celú obrazovku (`edit`); v mobile píš do
+riadku pod obrazovkou a použi tlačidlá (Ctrl+C, Esc, Tab, šípky). **Fit** zmenší celú obrazovku dosky do okna,
+A- / A+ menia písmo. Potrebuje API token alebo prihlásenie admina (smie všetko), ako ostatné stránky; so zapnutým HTTPS
+len cez https. API: `GET /api/term?from=N` (prvý riadok `next cols rows`, potom bajty konzoly s escape sekvenciami;
+doska drží posledných 32 KB), `POST /api/term` (telo = klávesy, napr. `ls\r`).
 
 ### Používatelia: prihlásenie na webovú stránku a API (voliteľné)
 

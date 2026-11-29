@@ -17,14 +17,66 @@ static int cap_len, cap_max;
 void con_capture(char *buf, int max) { cap_len = 0; cap_max = max; cap_buf = buf; }
 int  con_capture_end(void) { int n = cap_len; if (cap_buf) cap_buf[n] = 0; cap_buf = 0; return n; }
 
+/* 0.152 web terminal: a copy of everything sent to the UART (text + escape sequences) in a ring
+ * that /api/term reads (core 1), and keys typed in the browser that con_trygetc hands out (core 0) */
+#define TERM_RING 32768                           /* power of two */
+static char tring[TERM_RING];
+static u32 tpos;                                  /* bytes ever written (only under the console lock) */
+static void uout(char c) { uart_putc(c); tring[tpos & (TERM_RING - 1)] = c; tpos++; }
+
+int term_read(char *dst, int max, long from, u32 *next)
+{
+    con_lock();
+    u32 end = tpos, start;
+    u32 have = end < TERM_RING ? end : TERM_RING;
+    if (from < 0) {                               /* first look: the last ~4 KB, from a line start */
+        start = end - (have < 4000 ? have : 4000);
+        if (start != end - have) {
+            u32 k = start;
+            while (k < end && tring[k & (TERM_RING - 1)] != '\n') k++;
+            if (k < end) start = k + 1;
+        }
+    } else {
+        start = (u32)from;
+        if (end - start > have) start = end - have;   /* fell out of the ring (or a reboot): oldest kept */
+    }
+    int n = (int)(end - start);
+    if (n > max) n = max;
+    for (int i = 0; i < n; i++) dst[i] = tring[(start + i) & (TERM_RING - 1)];
+    *next = start + n;
+    con_unlock();
+    return n;
+}
+
+static char wkeys[1024];                          /* browser keys: core 1 puts, core 0 takes */
+static u32 wk_h, wk_t;
+
+int term_keys(const char *s, int n)
+{
+    u32 h = __atomic_load_n(&wk_h, __ATOMIC_RELAXED), t = __atomic_load_n(&wk_t, __ATOMIC_ACQUIRE);
+    int k = 0;
+    for (; k < n && h - t < sizeof(wkeys); k++, h++) wkeys[h % sizeof(wkeys)] = s[k];
+    __atomic_store_n(&wk_h, h, __ATOMIC_RELEASE);
+    return k;
+}
+
+static int term_key(void)
+{
+    u32 t = __atomic_load_n(&wk_t, __ATOMIC_RELAXED);
+    if (t == __atomic_load_n(&wk_h, __ATOMIC_ACQUIRE)) return -1;
+    int c = (u8)wkeys[t % sizeof(wkeys)];
+    __atomic_store_n(&wk_t, t + 1, __ATOMIC_RELEASE);
+    return c;
+}
+
 void con_putc(char c)
 {
     if (cap_buf && cap_len < cap_max - 1 && c != 7) cap_buf[cap_len++] = c;
     display_con_putc(c);                        /* 'display console on': a copy on the I2C display */
     if (c == 7) { uart_putc(7); if (smp_core() == 0) sound_tone(880, 80); return; }   /* BEL = a short beep */
     con_lock();
-    if (c == '\n') uart_putc('\r');
-    uart_putc(c);
+    if (c == '\n') uout('\r');
+    uout(c);
     fb_putc(c);
     con_unlock();
 }
@@ -40,7 +92,7 @@ void con_color(int c)
 {
     const char *s = ansi[c];
     con_lock();
-    while (*s) uart_putc(*s++);
+    while (*s) uout(*s++);
     fb_setcolor(rgb[c]);
     con_unlock();
 }
@@ -49,7 +101,7 @@ void con_clear(void)
 {
     con_lock();
     const char *s = "\033[2J\033[H";
-    while (*s) uart_putc(*s++);
+    while (*s) uout(*s++);
     fb_clear();
     con_unlock();
 }
@@ -141,6 +193,8 @@ static int raw_trygetc(void)
     thermal_poll();                             /* AMG8833: presence */
     sensors_log_poll();                         /* sensor values -> /LOG/YYYYMMDD.CSV every N minutes */
     voice_poll();                               /* offline voice module: run the command for a heard id */
+    int wk = term_key();                        /* 0.152: typed in the web terminal */
+    if (wk >= 0) return wk;
     return kbd_getc();
 }
 
@@ -207,18 +261,18 @@ int con_getkey(void)
 }
 
 /* ---------------- cursor control (full-screen programs) ---------------- */
-static void uart_puts(const char *s) { while (*s) uart_putc(*s++); }
+static void uart_puts(const char *s) { while (*s) uout(*s++); }
 static void uart_num(int v)
 {
     char t[8]; int k = 0;
     do { t[k++] = '0' + v % 10; v /= 10; } while (v);
-    while (k) uart_putc(t[--k]);
+    while (k) uout(t[--k]);
 }
 
 void con_goto(int x, int y)
 {
     con_lock();
-    uart_puts("\033["); uart_num(y + 1); uart_putc(';'); uart_num(x + 1); uart_putc('H');
+    uart_puts("\033["); uart_num(y + 1); uout(';'); uart_num(x + 1); uout('H');
     fb_goto(x, y);
     con_unlock();
 }
