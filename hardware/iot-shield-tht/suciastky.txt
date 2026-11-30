@@ -1,5 +1,5 @@
 RoboOS IoT shield - THT verzia (iot-shield-tht)
-Zoznam súčiastok na osadenie (podľa parts.csv)
+Zoznam súčiastok na osadenie (podľa parts.csv) - výkres osadenia: osadenie.pdf
 ==================================================
 
 [ ] = odškrtni, keď je kus osadený.
