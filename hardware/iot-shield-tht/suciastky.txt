@@ -1,0 +1,75 @@
+RoboOS IoT shield - THT verzia (iot-shield-tht)
+Zoznam súčiastok na osadenie (podľa parts.csv)
+==================================================
+
+[ ] = odškrtni, keď je kus osadený.
+Všetko je vývodové (THT), spájkuje sa zhora, iba J1 (konektor na Pi) zospodu.
+
+ODPORY (0,25 W, 6,3 mm, osadené nastojato)
+[ ] 7x  1 k      R1 R30 R31 R32 R33 R41 R42
+[ ] 1x  330 R    R2
+[ ] 4x  3,3 k    R11 R12 R13 R14   (LED optočlenov pre vstupy 12-24 V)
+[ ] 5x  10 k     R15 R16 R17 R18 R50
+[ ] 2x  100 R    R23 R24
+[ ] 2x  100 k    R27 R28
+
+KONDENZÁTORY
+[ ] 1x  100 uF / 50 V elektrolyt, priemer 8 mm, rozstup 3,5 mm    C1   (POZOR na polaritu: - na pásik)
+[ ] 1x  47 uF / 16 V elektrolyt, priemer 5 mm, rozstup 2 mm       C3   (POZOR na polaritu)
+[ ] 1x  100 nF keramický, rozstup 2,5 mm                          C50
+
+DIÓDY (všetky nastojato, katóda = pásik HORE)
+[ ] 1x  1N5822   (Schottky 3 A 40 V, ochrana proti prepólovaniu)   D1
+[ ] 1x  P6KE30CA (obojsmerný transil 600 W)                         D2
+[ ] 6x  1N4148                                                      D11 D12 D13 D14 D31 D32
+[ ] 2x  1N5819   (Schottky 1 A, ochrana výstupov)                  D23 D24
+
+LED (3 mm, dlhá nožička = anóda +)
+[ ] 1x  červená 3 mm   (napájanie)   D3
+[ ] 1x  zelená 3 mm    (GPIO23)      D4
+
+POLOVODIČE
+[ ] 4x  PC817 optočlen DIP-4 (bodka = pin 1)                         U11 U12 U13 U14
+        (voliteľne 4x pätica DIP-4, ak chceš optočleny vymieňať)
+[ ] 2x  BC337 tranzistor TO-92 (spína relé)                          Q1 Q2
+[ ] 2x  IRLZ44N MOSFET TO-220 (logic-level; ide aj IRLB8721, IRL540N) Q3 Q4
+[ ] 1x  R-78B5.0-2.0 menič 5 V 2 A                                    U1
+        (náhrady: TRACO TSR 2-2450, Mornsun K7805-2000R3; POZOR na orientáciu podľa potlače)
+
+RELÉ A OCHRANA
+[ ] 2x  relé SRD-05VDC-SL-C (cievka 5 V)                             K1 K2
+        kontakty len na nízke napätie: max 24 V / 5 A, NIE 230 V
+[ ] 1x  vratná poistka PTC 2 A / 30 V+, rozstup 5,1 mm               F1
+        (Littelfuse RXEF200, Bourns MF-R200)
+[ ] 1x  tlačidlo 6x6 mm                                               SW1   (GPIO6)
+
+SVORKOVNICE (Phoenix PT 1,5 / rozstup 3,5 mm, otvor k okraju dosky)
+[ ] 1x  2-pinová   napájanie 12-24 V IN                               J2
+[ ] 1x  5-pinová   VSTUPY 1-4 + COM                                   J3
+[ ] 1x  3-pinová   OUT3 OUT4 V+                                       J4
+[ ] 1x  6-pinová   ANALOG 3V3 A0-A3 GND                               J5
+[ ] 2x  3-pinová   RELÉ 1 a RELÉ 2: NO COM NC (pin 1 dole)            J8 J9
+        (spolu: 1x 2-pin, 3x 3-pin, 1x 5-pin, 1x 6-pin; dá sa poskladať aj z 2- a 3-pinových)
+
+KONEKTORY
+[ ] 1x  zásuvka 2x20 pinov, rozstup 2,54 mm, výška 8,5 mm             J1   (ZOSPODU dosky, na Raspberry Pi)
+[ ] 1x  zásuvka 1x5 pinov 2,54 mm  pre modul DS3231 (+ D C NC -)      J10
+[ ] 1x  zásuvka 1x10 pinov 2,54 mm pre modul ADS1115                  J11
+
+MODULY (zasúvajú sa do zásuviek, nespájkujú sa na dosku)
+[ ] 1x  DS3231 modul "RTC for Raspberry Pi" (s batériou CR1220)        do J10, adresa 0x68
+[ ] 1x  ADS1115 modul (modrá doska, 10 pinov)                          do J11, ADDR = GND -> adresa 0x48
+
+SPOLU NA JEDNU DOSKU
+  odpory 21, kondenzátory 3, diódy 10, LED 2, optočleny 4, tranzistory 2,
+  MOSFETy 2, menič 1, relé 2, poistka 1, tlačidlo 1, svorkovnice 6, zásuvky 3, moduly 2
+
+ODPORÚČANÉ PORADIE SPÁJKOVANIA (od najnižších)
+  1. odpory a diódy 1N4148  2. ostatné diódy  3. keramický C50, LED, tlačidlo
+  4. optočleny (alebo pätice), BC337  5. elektrolyty, poistka, zásuvky J10 J11
+  6. svorkovnice, relé, menič U1, MOSFETy  7. nakoniec J1 ZOSPODU
+
+PRED PRVÝM ZAPNUTÍM
+  - bez Raspberry Pi pripoj 12-24 V na J2 a zmeraj 5 V na J1 (piny 2/4 voči 6) - musí byť 5,0 V
+  - až potom nasaď Pi; v RoboOS: `alarm shield` nastaví vstupy, relé a LED podľa tejto dosky,
+    `i2c scan` má nájsť 0x48 (ADS1115) a 0x68 (DS3231)
