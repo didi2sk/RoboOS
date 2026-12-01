@@ -89,10 +89,22 @@ static void start_clock(void)
     clock_on = 1;
 }
 
+/* 0.155: pwm.c (dimmer outputs) shares the PWM block. Sound pins by channel: 40, 18 = channel 1 of the block
+ * (RNG1), 41, 45, 19 = channel 2. */
+static int pin_ch2(int p) { return p == 41 || p == 45 || p == 19 || p == 13; }
+void sound_pwm_clock(int force) { if (force) clock_on = 0; start_clock(); }
+void sound_pwm_mute(int ch)                  /* a dimmer took channel ch (0 / 1): our pin there would buzz */
+{
+    if (out_gpio < 0) pick_pins();
+    if (out_gpio == OUT_I2S || !pin_a) return;
+    if (pin_ch2(pin_a) == ch && gpio_mode(pin_a) == pin_fn) gpio_func(pin_a, 0);
+    if (pin_ch2(pin_b) == ch && gpio_mode(pin_b) == pin_fn) gpio_func(pin_b, 0);
+}
+
 void sound_stop(void)
 {
     if (i2s_running()) i2s_tone(0, 0);
-    mmio_write(PWM_CTL, 0);
+    mmio_write(PWM_CTL, pwm_dim_ctl());
     playing = 0;
     freq_now = 0;
     stop_at = 0;
@@ -110,15 +122,17 @@ void sound_tone(int freq, int ms)
         return;
     }
     start_clock();
-    gpio_func(pin_a, pin_fn);
-    gpio_func(pin_b, pin_fn);
+    u32 keep = pwm_dim_ctl();                                      /* 0.155: channels that dim a light stay as they are */
+    int d1 = (keep & CTL_PWEN1) != 0, d2 = (keep & CTL_PWEN2) != 0;
+    gpio_func(pin_a, (pin_ch2(pin_a) ? d2 : d1) ? 0 : pin_fn);
+    gpio_func(pin_b, (pin_ch2(pin_b) ? d2 : d1) ? 0 : pin_fn);
     u32 range = PWM_CLOCK / (u32)freq;
     u32 data = (u32)((u64)range * volume / 200);                   /* 100 % volume = 50 % duty */
     if (!data) data = 1;
-    mmio_write(PWM_CTL, 0);
-    mmio_write(PWM_RNG1, range); mmio_write(PWM_DAT1, data);
-    mmio_write(PWM_RNG2, range); mmio_write(PWM_DAT2, data);
-    mmio_write(PWM_CTL, CTL_PWEN1 | CTL_MSEN1 | CTL_PWEN2 | CTL_MSEN2);
+    mmio_write(PWM_CTL, keep);
+    if (!d1) { mmio_write(PWM_RNG1, range); mmio_write(PWM_DAT1, data); }
+    if (!d2) { mmio_write(PWM_RNG2, range); mmio_write(PWM_DAT2, data); }
+    mmio_write(PWM_CTL, keep | (d1 ? 0 : CTL_PWEN1 | CTL_MSEN1) | (d2 ? 0 : CTL_PWEN2 | CTL_MSEN2));
     playing = 1;
     freq_now = freq;
     stop_at = ms > 0 ? timer_us() + (u64)ms * 1000 : 0;
@@ -147,7 +161,7 @@ static void set_output(int mode, int save)
     static const char *name[3] = { "jack\r\n", "gpio\r\n", "i2s\r\n" };
     read_config();
     if (playing) sound_stop();
-    mmio_write(PWM_CTL, 0);
+    mmio_write(PWM_CTL, pwm_dim_ctl());
     if (pin_a) { gpio_func(pin_a, 0); gpio_func(pin_b, 0); pin_a = 0; }   /* release the old pins */
     i2s_stop();
     out_gpio = mode;

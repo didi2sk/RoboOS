@@ -723,6 +723,7 @@ static const struct cmd cmds[] = {
     { "echo",   "<text>",               "print text",                      cmd_echo   },
     { "led",    "on|off|blink [n]",     "control the green ACT LED",       cmd_led    },
     { "pins",   "[label|keep|forget <gpio>]", "the 40-pin header: function, level, who uses each pin; web page /pins", pins_cmd },
+    { "pwm",    "[<gpio> <0-100|on|off|free> [Hz]]", "hardware PWM output (dimming) on GPIO12 / 13 / 18 / 19", pwm_cmd },
     { "gpio",   "[pin op]",             "pin states / in out hi lo toggle read", cmd_gpio },
     { "mem",    "<addr> [length]",      "memory hexdump",                  cmd_mem    },
     { "usb",    "[reset|test|debug]",   "USB devices, keyboard test",      cmd_usb    },

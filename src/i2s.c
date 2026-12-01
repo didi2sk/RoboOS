@@ -421,6 +421,7 @@ static void pwm_open(int hz)
     if (running) i2s_stop();
     if (!sine[64]) make_sine();
     sink = SINK_PWM;
+    pwm_dim_hold(1);                                                /* 0.155: dimmer outputs -> plain on / off meanwhile */
     mmio_write(PWM_CTL, 0);
     mmio_write(PWM_DMAC, 0);
     /* clock: PLLD 500 MHz / 2 */
@@ -450,6 +451,7 @@ static void pwm_close(void)
     sink = 0;
     wav_on = 0;
     rate = 44100;
+    pwm_dim_hold(0);                                                /* 0.155: the dimmer outputs get the PWM back */
 }
 
 int pwm_wav(const char *path, int (*idle)(void))
