@@ -661,7 +661,7 @@ static void readers(void)
     for (int i = 0; i < 4; i++) {
         int e = access_poll(&key, uid, sizeof(uid));
         if (!e) break;
-        if (e == 1) key_in(key, "keypad");
+        if (e == 1) { doorbell_touch(key); key_in(key, "keypad"); }   /* 0.157: the pad may also be the bell */
         else card_in(uid, "");
     }
     if (cfg_dirty) { cfg_dirty = 0; if (save_cfg()) kprintf("[ALARM] /ALARM.TXT not saved (no SD card?)\n"); }
@@ -1049,7 +1049,7 @@ static void terminal_poll(void)
     for (int i = 0; i < 4; i++) {
         int e = access_poll(&key, uid, sizeof(uid));
         if (!e) break;
-        if (e == 1) term_key(key);
+        if (e == 1) { doorbell_touch(key); term_key(key); }
         else { char m[40] = "ALM C "; scopy(m + 6, uid, (int)sizeof(m) - 6); term_send(m); t_sending = 1; t_sent_at = timer_us(); display_poke(); }
     }
     t = timer_us();                                       /* 0.140: term_key stamped later than the t above - t - t_key_at underflowed

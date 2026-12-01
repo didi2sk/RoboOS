@@ -51,7 +51,12 @@ static u64 next_dist;
 static int led_pin, radar_hold = 30;                      /* 0.149 */
 static char ring_topic[48], ring_payload[48], move_topic[48], move_payload[48];
 static u64 led_off_at;
-static volatile int ring_req;                             /* 0.151: set by core 1 (web / MQTT) */
+static volatile int ring_req;                             /* 0.151: set by core 1 (web / MQTT); 2 = a touch on the keypad */
+/* 0.157: the keypad (touch pad) as the bell: 0 off, 1 any = every touch rings, 2 smart = a touch that is not the
+ * start of a code rings (no other key for touch_wait ms; a code ended with # A B D never rings) */
+static int touch_mode, touch_wait = 1500, touch_hold = 5;
+static u64 touch_due, thold_until;
+static char touch_last;
 
 static void scopy(char *d, const char *s, int max) { int i = 0; for (; s[i] && i < max - 1; i++) d[i] = s[i]; d[i] = 0; }
 
@@ -87,6 +92,8 @@ static void save(void)
     PUT("\ndist_cm "); NUM(dist_cm);
     PUT("\nled "); if (led_pin) NUM(led_pin); else PUT("off");
     PUT("\nradar_hold "); NUM(radar_hold);
+    PUT("\ntouch "); PUT(touch_mode == 1 ? "any" : touch_mode == 2 ? "smart" : "off");
+    PUT("\ntouch_wait "); NUM(touch_wait); PUT("\ntouch_hold "); NUM(touch_hold);
     if (ring_topic[0]) { PUT("\nring_topic "); PUT(ring_topic); PUT("\nring_payload "); PUT(ring_payload); }
     if (move_topic[0]) { PUT("\nmove_topic "); PUT(move_topic); PUT("\nmove_payload "); PUT(move_payload); }
     #undef NUM
@@ -119,6 +126,9 @@ static void load(void)
         else if (!strcmp(l, "radar_photo")) radar_photo = strcmp(v, "off") != 0;
         else if (!strcmp(l, "radar_mqtt")) radar_mqtt = !strcmp(v, "on");
         else if (!strcmp(l, "led")) { int p = 0; while (*v >= '0' && *v <= '9') p = p * 10 + (*v++ - '0'); led_pin = (p >= 2 && p <= 27) ? p : 0; }
+        else if (!strcmp(l, "touch")) touch_mode = !strcmp(v, "any") ? 1 : !strcmp(v, "smart") ? 2 : 0;
+        else if (!strcmp(l, "touch_wait")) { int p = 0; while (*v >= '0' && *v <= '9') p = p * 10 + (*v++ - '0'); if (p >= 300 && p <= 10000) touch_wait = p; }
+        else if (!strcmp(l, "touch_hold")) { int p = 0; while (*v >= '0' && *v <= '9') p = p * 10 + (*v++ - '0'); if (p >= 1 && p <= 600) touch_hold = p; }
         else if (!strcmp(l, "radar_hold")) { int p = 0; while (*v >= '0' && *v <= '9') p = p * 10 + (*v++ - '0'); if (p >= 1 && p <= 3600) radar_hold = p; }
         else if (!strcmp(l, "ring_topic")) scopy(ring_topic, v, sizeof(ring_topic));
         else if (!strcmp(l, "ring_payload")) scopy(ring_payload, v, sizeof(ring_payload));
@@ -150,6 +160,18 @@ static void led(int on_, int ms)
 void doorbell_boot(void) { load(); if (!dist_echo || dist_echo == dist_trig) dist_trig = 0; setup_pin(); led(1, 500); }
 int doorbell_enabled(void) { return on; }
 void doorbell_ring_request(void) { ring_req = 1; }        /* 0.151: any core */
+
+/* 0.157: core 0 (alarm.c, for every key of this board's keypad / touch pad) */
+void doorbell_touch(char k)
+{
+    if (!loaded) load();
+    if (!touch_mode) return;
+    u64 t = timer_us();
+    if (touch_mode == 1) { if (t >= thold_until && !busy) { ring_req = 2; thold_until = t + (u64)touch_hold * 1000000ULL; } return; }
+    if (k == '#' || k == 'A' || k == 'B' || k == 'D') { touch_due = 0; touch_last = 0; return; }   /* a code: not a ring */
+    if (k != touch_last || !touch_due) touch_due = t + (u64)touch_wait * 1000ULL;   /* the same pad again does not put it off */
+    touch_last = k;
+}
 int doorbell_web_json(char *o, int max)                   /* 0.151: GET /api/doorbell (core 1: plain fields only) */
 {
     int n = 0;
@@ -254,10 +276,16 @@ void doorbell_poll(void)
 {
     if (led_off_at && timer_us() >= led_off_at) { led_off_at = 0; if (led_pin) gpio_set(led_pin, 0); }
     if (busy || io_held()) return;
+    if (touch_due && timer_us() >= touch_due) {            /* 0.157 smart: the touch was not the start of a code */
+        u64 t0 = timer_us();
+        touch_due = 0; touch_last = 0;
+        if (t0 >= thold_until) { ring_req = 2; thold_until = t0 + (u64)touch_hold * 1000000ULL; }
+    }
     if (ring_req) {                                        /* 0.151: simulated press (web / MQTT / HA) */
         if (!loaded) load();
+        int why = ring_req;
         ring_req = 0;
-        con_color(COL_CYAN); kprintf("\n[DOORBELL] simulated press (network)"); con_color(COL_DEFAULT);
+        con_color(COL_CYAN); kprintf(why == 2 ? "\n[DOORBELL] touch on the keypad" : "\n[DOORBELL] simulated press (network)"); con_color(COL_DEFAULT);
         ring();
         return;
     }
@@ -341,6 +369,18 @@ void doorbell_cmd(int argc, char **argv)
                radar_pin = p; }
         changed = 1;
     }
+    else if (!strcmp(a, "touch") && argc > 2) {
+        const char *v = argv[2];
+        int p = 0; const char *s = argc > 3 ? argv[3] : ""; while (*s >= '0' && *s <= '9' && p < 100000) p = p * 10 + (*s++ - '0');
+        if (!strcmp(v, "off")) touch_mode = 0;
+        else if (!strcmp(v, "any")) touch_mode = 1;
+        else if (!strcmp(v, "smart")) touch_mode = 2;
+        else if (!strcmp(v, "wait") && argc > 3 && !*s && p >= 300 && p <= 10000) touch_wait = p;
+        else if (!strcmp(v, "hold") && argc > 3 && !*s && p >= 1 && p <= 600) touch_hold = p;
+        else { kprintf("doorbell touch off|any|smart  |  doorbell touch wait <300-10000 ms>  |  doorbell touch hold <1-600 s>\n"); return; }
+        touch_due = 0; touch_last = 0;
+        changed = 1;
+    }
     else if (!strcmp(a, "led") && argc > 2) {
         int p = 0; const char *v = argv[2]; while (*v >= '0' && *v <= '9') p = p * 10 + (*v++ - '0');
         if (!strcmp(argv[2], "off")) { if (led_pin) gpio_set(led_pin, 0); led_pin = 0; }
@@ -373,6 +413,10 @@ void doorbell_cmd(int argc, char **argv)
                 "       doorbell radar photo on|off   that photo on the card (/CAM/<date>/)\n"
                 "       doorbell radar mqtt on|off    that photo to Home Assistant too\n"
                 "       doorbell radar active high|low, doorbell radar hold <s> (between visits, default 30), doorbell radar test\n"
+                "       doorbell touch any|smart|off   the keypad / touch pad as the bell: any = every touch rings,\n"
+                "                                smart = a touch rings unless it starts a code (other keys follow, ended with #)\n"
+                "       doorbell touch wait <ms> smart: ring this long after a lone touch (default 1500)\n"
+                "       doorbell touch hold <s>  at most one ring in this time (default 5)\n"
                 "       doorbell led <pin>|off   status LED: on while ringing, 0.5 s on a visit\n"
                 "       doorbell topic ring|move <topic> [payload]|off   also publish there (e.g. an old program's topics)\n"
                 "       doorbell distance <trig> <echo> [cm]  HC-SR04: someone only when nearer than cm (default 100)\n"
@@ -405,6 +449,8 @@ void doorbell_cmd(int argc, char **argv)
         if (move_topic[0]) kprintf(", visit -> %s \"%s\"", move_topic, move_payload);
         kprintf(", visits %d s apart\n", radar_hold);
     }
+    if (touch_mode) kprintf("keypad as the bell: %s, at most one ring in %d s%s\n", touch_mode == 1 ? "every touch rings" : "a touch rings unless a code follows (smart)",
+                            touch_hold, touch_mode == 2 ? " ('doorbell touch wait' = the pause before the ring)" : "");
     if (changed) kprintf("(saved in /DOORBELL.TXT)\n");
 }
 
