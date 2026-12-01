@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.152**
+Aktuálna verzia: **0.153**
 
 ## Podporované dosky
 
@@ -545,6 +545,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.150: MJPEG prúd z kamery `/api/camera.mjpg` (Frigate, VLC, Home Assistant, ffmpeg).
 0.151: simulované stlačenie zvončeka zo siete (`POST /api/doorbell`, MQTT `<base>/set/doorbell`, tlačidlo "Ring (test)" v Home Assistant); OPRAVA kamery: s `cam flicker 50|60` bolo ostré slnko preexponované (expozícia nikdy nešla pod 10 ms) - teraz ide kratšie, keď je zisk už 1x.
 0.152: webový terminál: príkazový riadok dosky v prehliadači (stránka `/term`, `GET|POST /api/term`, admin) - tá istá konzola ako HDMI/UART, s farbami, históriou aj editorom na celú obrazovku.
+0.153: prístupový systém (`lock`, stránka `/lock`): používatelia s kódom a / alebo kartou otvárajú relé zámku, záznam príchodov, odchodové tlačidlo, dverový kontakt, zámok v Home Assistant; funguje spolu s alarmom a jeho klávesnicovými terminálmi (jedna doska alebo klávesnica + ústredňa).
 0.143: OPRAVA Pi 3B+: priamo s doskou na 100 Mbit (Pi 3B) hlásil `link up, 1000 Mbit` a nastavil MAC na 1000, hoci kábel bežal na 100 = nič neprešlo; 1000 sa teraz berie, len keď prijímače 1000BASE-T hlásia OK.
 0.142: Pi 3B+: LED na sieťovom konektore sa zapnú (RoboOS ich nikdy nezapínal); `net` ukáže, čo vidí PHY (linka, auto-negotiation, čo ponúka druhá strana, 1000 Mbit).
 0.141: OPRAVA: kým išla prevádzka cez WiFi, zapojený kábel sa nikdy nezistil (linka sa kontrolovala len pri čítaní rámcov z kábla) - preto kábel + WiFi (0.140) kábel nepoužil.
@@ -677,6 +678,43 @@ riadku pod obrazovkou a použi tlačidlá (Ctrl+C, Esc, Tab, šípky). **Fit** z
 A- / A+ menia písmo. Potrebuje API token alebo prihlásenie admina (smie všetko), ako ostatné stránky; so zapnutým HTTPS
 len cez https. API: `GET /api/term?from=N` (prvý riadok `next cols rows`, potom bajty konzoly s escape sekvenciami;
 doska drží posledných 32 KB), `POST /api/term` (telo = klávesy, napr. `ls\r`).
+
+### Prístupový systém: používatelia, kódy, karty, relé zámku (0.153)
+
+Otvára dvere známym ľuďom a zapisuje, kto prišiel. Používa čítačky alarmu (klávesnica, čítačka kariet RC522 / Wiegand,
+otočný ovládač - `alarm keypad ...`, `alarm rfid ...`) a relé na zámok; alarm aj zvonček môžu bežať na tej istej doske
+súčasne.
+
+```
+lock on                                   prístup zapnutý (táto doska rozhoduje a má relé)
+lock user add robo code 4321 alarm        používateľ s kódom; "alarm" = smie aj odkódovať alarm
+lock user add eva card 04a1b2c3           používateľ s kartou (alebo: lock user learn eva a priložiť kartu)
+lock user set eva off | lock user del eva
+lock open                                 otvor teraz     | lock log [all]   kto kedy prišiel
+lock relay 25 | lock active high|low | lock type strike|magnet | lock open 5
+lock button <gpio>|off                    odchodové tlačidlo (na GND)
+lock sensor <gpio>|off, sensor_type nc|no, held 30     dverový kontakt: dvere otvorené / násilne otvorené / nechané otvorené
+```
+
+Na klávesnici: **kód a potom #**. Karta: priložiť k čítačke. Kód alebo karta používateľa otvorí dvere (relé zopne na
+`open` sekúnd); s právom `alarm` zároveň odkóduje zakódovaný alarm. Všetko ostatné ide do alarmu ako doteraz (jeho
+vlastný kód kóduje / odkódováva). 5 zlých pokusov zablokuje čítačky na 60 s. `type magnet` = relé je stále pod prúdom a
+na otvorenie pustí (magnetické zámky), `strike` = pod prúdom len počas otvorenia (elektrické otvárače).
+
+Predvolené relé: **GPIO25** = relé K2 na THT shielde (OUT2 na SMD shielde); K1 / GPIO24 ostáva siréna.
+
+**Jedna doska alebo dve**: všetko môže byť na jednej doske. Alebo je doska pri dverách len klávesnica / čítačka (a
+zvonček): `alarm remote <meno ústredne>` na nej pošle každý kód a kartu ústredni vnútri, ktorá rozhodne.
+`lock where local` (predvolené) = relé spína ústredňa, drôt k zámku neopustí dom; `lock where terminal` = relé spína
+terminál, ktorý sa pýtal (aj na ňom `lock on` + `lock relay`), `both` = obe. Správy sú podpísané a šifrované API
+tokenom rovnako ako pri alarme.
+
+Webová stránka **/lock** (karta "Door access" na hlavnej stránke): stav, tlačidlo Open, používatelia (pridať, zmeniť,
+naučiť kartu, vypnúť, zmazať), záznam a všetky nastavenia. API: `GET /api/lock`, `POST /api/lock`
+`{"cmd":"open"}` / `{"cmd":"user","name":"robo","code":"4321","card":"04a1b2c3","alarm":true}` / `{"cmd":"del","name":"robo"}` /
+`{"cmd":"learn","name":"robo"}` / `{"cmd":"set","key":"open","value":"5"}` (admin). Home Assistant (MQTT discovery):
+entita zámku (odomknúť = otvoriť), entita udalostí (granted / denied / button / forced / held, s menom) a dverový
+kontakt. Nastavenia v `/LOCK.TXT`, záznam v `/LOCK.LOG` (posledných 100 riadkov).
 
 ### Používatelia: prihlásenie na webovú stránku a API (voliteľné)
 

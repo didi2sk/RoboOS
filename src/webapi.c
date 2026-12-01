@@ -664,6 +664,41 @@ logged_in:;
         put("{\"ok\":"); put(ok ? "true" : "false"); put(",\"message\":"); put_str(msg); put("}\n");
         return olen;
     }
+    if (!strcmp(path, "/api/lock")) {                     /* 0.153: door access (lock.c) */
+        if (get) return role >= 2 ? -11 : -12;            /* ip.c streams lock_web_json (-11 admin: card numbers too) */
+        if (!post) return fail(405, "use GET or POST");
+        char key[16], cmd[12] = "", name[24] = "", code[16] = "", card[24] = "", skey[16] = "", sval[24] = "", sv[32];
+        int al = -1, off = -1;
+        long n = 0;
+        jp = body; jend = body + blen; jerr = 0;
+        if (!eat('{')) return fail(400, "expected {\"cmd\":\"open\"} / {\"cmd\":\"user\",\"name\":..,\"code\":..,\"card\":..,\"alarm\":true} / del / learn / set");
+        if (peek() != '}') do {
+            if (value(&n, key, sizeof(key)) != J_STR) return fail(400, jerr ? jerr : "expected a key");
+            if (!eat(':')) return fail(400, "expected ':'");
+            int k = value(&n, sv, sizeof(sv));
+            if (k == J_NONE) return fail(400, jerr);
+            if (k == J_NUM) { char t[16]; int tl = 0, z = 0; long x = n < 0 ? -n : n;
+                do t[tl++] = (char)('0' + x % 10); while ((x /= 10)); while (tl) sv[z++] = t[--tl]; sv[z] = 0; k = J_STR; }
+            int bv = k == J_TRUE ? 1 : k == J_FALSE ? 0 : -1;
+            if (!strcmp(key, "alarm") && bv >= 0) al = bv;
+            else if (!strcmp(key, "off") && bv >= 0) off = bv;
+            else if (k != J_STR) return fail(400, "values: strings (alarm / off: true or false)");
+            else if (!strcmp(key, "cmd")) scopy(cmd, sv, sizeof(cmd));
+            else if (!strcmp(key, "name")) scopy(name, sv, sizeof(name));
+            else if (!strcmp(key, "code")) scopy(code, sv, sizeof(code));
+            else if (!strcmp(key, "card")) scopy(card, sv, sizeof(card));
+            else if (!strcmp(key, "key")) scopy(skey, sv, sizeof(skey));
+            else if (!strcmp(key, "value")) scopy(sval, sv, sizeof(sval));
+            else return fail(400, "keys: cmd (open|user|del|learn|set), name, code, card, alarm, off, key, value");
+        } while (eat(','));
+        if (!eat('}')) return fail(400, "expected ',' or '}'");
+        char msg[80], who[48] = "web ";
+        scopy(who + 4, from, (int)sizeof(who) - 4);
+        int ok = lock_web_cmd(cmd, name, code, card, skey, sval, al, off, who, msg, sizeof(msg));
+        head(ok ? 200 : 400);
+        put("{\"ok\":"); put(ok ? "true" : "false"); put(",\"message\":"); put_str(msg); put("}\n");
+        return olen;
+    }
     if (!strcmp(path, "/api/kernel")) {                   /* 0.122: update the kernel from GitHub (the /update page) */
         if (post) {
             char key[16], sv[16];
