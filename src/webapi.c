@@ -664,6 +664,37 @@ logged_in:;
         put("{\"ok\":"); put(ok ? "true" : "false"); put(",\"message\":"); put_str(msg); put("}\n");
         return olen;
     }
+    if (!strcmp(path, "/api/pins")) {                     /* 0.154: the 40-pin header (pins.c) */
+        if (get) return -13;                              /* ip.c streams pins_web_json */
+        if (!post) return fail(405, "use GET or POST");
+        char key[16], sv[32], label[32];
+        int pin = -1, mode = -1, pull = -1, val = -1, keep = -1, force = 0, has_label = 0;
+        long n = 0;
+        jp = body; jend = body + blen; jerr = 0;
+        if (!eat('{')) return fail(400, "expected {\"pin\":17,\"mode\":\"in|out\",\"value\":0|1|\"toggle\",\"pull\":\"up|down|none\",\"label\":\"..\",\"keep\":true}");
+        if (peek() != '}') do {
+            if (value(&n, key, sizeof(key)) != J_STR) return fail(400, jerr ? jerr : "expected a key");
+            if (!eat(':')) return fail(400, "expected ':'");
+            int k = value(&n, sv, sizeof(sv));
+            if (k == J_NONE) return fail(400, jerr);
+            int bv = k == J_TRUE ? 1 : k == J_FALSE ? 0 : -1;
+            if (!strcmp(key, "pin") && k == J_NUM) pin = (int)n;
+            else if (!strcmp(key, "value") && k == J_NUM && (n == 0 || n == 1)) val = (int)n;
+            else if (!strcmp(key, "value") && k == J_STR && !strcmp(sv, "toggle")) val = 2;
+            else if (!strcmp(key, "mode") && k == J_STR && (!strcmp(sv, "in") || !strcmp(sv, "out"))) mode = sv[0] == 'o';
+            else if (!strcmp(key, "pull") && k == J_STR && (!strcmp(sv, "up") || !strcmp(sv, "down") || !strcmp(sv, "none") || !strcmp(sv, "off"))) pull = sv[0] == 'u' ? 2 : sv[0] == 'd' ? 1 : 0;
+            else if (!strcmp(key, "label") && k == J_STR) { scopy(label, sv, sizeof(label)); has_label = 1; }
+            else if (!strcmp(key, "keep") && bv >= 0) keep = bv;
+            else if (!strcmp(key, "force") && bv >= 0) force = bv;
+            else return fail(400, "keys: pin (number), mode in|out, value 0|1|\"toggle\", pull up|down|none, label, keep true|false, force true");
+        } while (eat(','));
+        if (!eat('}')) return fail(400, "expected ',' or '}'");
+        char msg[96];
+        int r = pins_web_set(pin, mode, pull, val, keep, has_label ? label : 0, force, msg, sizeof(msg));
+        head(r == 0 ? 200 : r == -2 ? 409 : 400);
+        put("{\"ok\":"); put(r ? "false" : "true"); put(",\"message\":"); put_str(msg); put("}\n");
+        return olen;
+    }
     if (!strcmp(path, "/api/lock")) {                     /* 0.153: door access (lock.c) */
         if (get) return role >= 2 ? -11 : -12;            /* ip.c streams lock_web_json (-11 admin: card numbers too) */
         if (!post) return fail(405, "use GET or POST");

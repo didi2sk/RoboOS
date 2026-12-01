@@ -951,3 +951,16 @@ void display_cmd(int argc, char **argv)
     kprintf(", %s, mode %s\n", noack ? "no ACK: written blind (bit-banged)" : spi_bus ? (ok ? "sending (SPI cannot see the display)" : "SPI timeout") : ok ? "working" : "NOT answering", mname[mode]);
     if (cfg_type < 0) kprintf("  (found by itself; the size is a guess - 'display size' if rows are missing)\n");
 }
+
+/* 0.154 (pins page): the Waveshare OLED HAT */
+const char *display_pin_use(int p)
+{
+    static const char *const kn[8] = { "OLED HAT KEY1", "OLED HAT KEY2", "OLED HAT KEY3", "OLED HAT joystick up", "OLED HAT joystick down",
+                                       "OLED HAT joystick left", "OLED HAT joystick right", "OLED HAT joystick press" };
+    if (!cfg_spi) return 0;
+    if (p == 8 || p == 10 || p == 11) return "OLED HAT display (SPI)";
+    if (p == HAT_DC) return "OLED HAT display DC";
+    if (p == HAT_RST) return "OLED HAT display reset";
+    for (int i = 0; i < 8; i++) if (key_pin[i] == p) return kn[i];
+    return 0;
+}

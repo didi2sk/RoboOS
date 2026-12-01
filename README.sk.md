@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.153**
+Aktuálna verzia: **0.154**
 
 ## Podporované dosky
 
@@ -546,6 +546,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.151: simulované stlačenie zvončeka zo siete (`POST /api/doorbell`, MQTT `<base>/set/doorbell`, tlačidlo "Ring (test)" v Home Assistant); OPRAVA kamery: s `cam flicker 50|60` bolo ostré slnko preexponované (expozícia nikdy nešla pod 10 ms) - teraz ide kratšie, keď je zisk už 1x.
 0.152: webový terminál: príkazový riadok dosky v prehliadači (stránka `/term`, `GET|POST /api/term`, admin) - tá istá konzola ako HDMI/UART, s farbami, históriou aj editorom na celú obrazovku.
 0.153: prístupový systém (`lock`, stránka `/lock`): používatelia s kódom a / alebo kartou otvárajú relé zámku, záznam príchodov, odchodové tlačidlo, dverový kontakt, zámok v Home Assistant; funguje spolu s alarmom a jeho klávesnicovými terminálmi (jedna doska alebo klávesnica + ústredňa).
+0.154: stránka pinov (`/pins`, príkaz `pins`): celý 40-pinový konektor s funkciou, úrovňou, pullom, kto ktorý pin používa (alarm, zámok, klávesnica, zvonček ...), vlastné popisy, prepínanie výstupov / vstupov, piny zapamätané v `/PINS.TXT`.
 0.143: OPRAVA Pi 3B+: priamo s doskou na 100 Mbit (Pi 3B) hlásil `link up, 1000 Mbit` a nastavil MAC na 1000, hoci kábel bežal na 100 = nič neprešlo; 1000 sa teraz berie, len keď prijímače 1000BASE-T hlásia OK.
 0.142: Pi 3B+: LED na sieťovom konektore sa zapnú (RoboOS ich nikdy nezapínal); `net` ukáže, čo vidí PHY (linka, auto-negotiation, čo ponúka druhá strana, 1000 Mbit).
 0.141: OPRAVA: kým išla prevádzka cez WiFi, zapojený kábel sa nikdy nezistil (linka sa kontrolovala len pri čítaní rámcov z kábla) - preto kábel + WiFi (0.140) kábel nepoužil.
@@ -715,6 +716,29 @@ naučiť kartu, vypnúť, zmazať), záznam a všetky nastavenia. API: `GET /api
 `{"cmd":"learn","name":"robo"}` / `{"cmd":"set","key":"open","value":"5"}` (admin). Home Assistant (MQTT discovery):
 entita zámku (odomknúť = otvoriť), entita udalostí (granted / denied / button / forced / held, s menom) a dverový
 kontakt. Nastavenia v `/LOCK.TXT`, záznam v `/LOCK.LOG` (posledných 100 riadkov).
+
+### Piny: celý 40-pinový konektor na jednej stránke (0.154)
+
+Webová stránka **/pins** (karta "Pins" na hlavnej stránke) a príkaz `pins`: každý pin konektora s číslom GPIO, čím
+práve je (vstup / výstup / iná funkcia), jeho úroveň, pull a **kto ho používa** - zóna alarmu (s menom a typom),
+siréna, LED alarmu, klávesnica, čítačka kariet, otočný ovládač, relé zámku, odchodové tlačidlo, dverový kontakt,
+tlačidlo / radar / HC-SR04 / LED zvončeka, OLED HAT, I2C, sériová konzola alebo modem, zvuk / I2S / interkom, DCF77,
+IR svetlo kamery.
+
+Na stránke: klikni na pin a nastav ho ako vstup alebo výstup, úroveň, pull-up / pull-down a vlastný popis ("Svetlo
+záhrada"). Výstupy majú rýchly prepínač on / off. "Set it like this after every boot" si pin zapamätá v `/PINS.TXT`.
+Pin, ktorý používa samotný RoboOS, sa pred zmenou opýta (hodí sa na skúšku relé alebo sirény). "Board on the header"
+ukáže, čo má na ktorom pine IoT shield (THT / SMD) alebo OLED HAT. Stránka sa obnovuje každú sekundu, takže vstupy
+vidno naživo.
+
+```
+pins                      konektor ako tabuľka        pins label 12 Svetlo zahrada
+pins keep 12              GPIO12 nastav po každom štarte ako teraz      pins forget 12
+```
+
+`/PINS.TXT`: `<gpio> <in|out|-> <up|down|none alebo 0|1> <popis>`, napr. `12 out 1 Svetlo zahrada`, `16 in up Okno`.
+API: `GET /api/pins`, `POST /api/pins {"pin":12,"mode":"out","value":1,"pull":"none","label":"Svetlo zahrada","keep":true}`
+(ľubovoľné z kľúčov; `"value":"toggle"`; `"force":true` pre používaný pin, inak 409).
 
 ### Používatelia: prihlásenie na webovú stránku a API (voliteľné)
 

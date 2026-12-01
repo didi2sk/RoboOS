@@ -364,7 +364,25 @@ int  lock_enabled(void);                       /* on + MQTT on */
 int  lock_has_sensor(void);
 void lock_mqtt_resend(void);
 int  lock_mqtt_next(char *sub, int smax, char *pl, int pmax, int *retain);
-extern const char lock_page[];   /* 0.134: net.c, core 1: "ALM ..." messages */
+extern const char lock_page[];
+/* pins.c (0.154): the 40-pin header - who uses what, labels, /PINS.TXT */
+void pins_boot(void);
+void pins_poll(void);                          /* core 0, con_trygetc */
+void pins_cmd(int argc, char **argv);
+int  pins_use(int g, char *b, int max);
+int  pins_web_json(char *b, int max);
+int  pins_web_set(int g, int mode, int pull, int val, int keep, const char *label, int force, char *msg, int mmax);
+extern const char pins_page[];
+int  gpio_pull_last(int pin);                  /* -1 = never set by RoboOS, 0 none, 1 down, 2 up */
+int  alarm_pin_use(int p, char *b, int max);
+const char *access_pin_use(int p);
+const char *lock_pin_use(int p);
+const char *doorbell_pin_use(int p);
+const char *display_pin_use(int p);
+const char *dcf_pin_use(int p);
+const char *camera_pin_use(int p);
+const char *sound_pin_use(int p);
+   /* 0.134: net.c, core 1: "ALM ..." messages */
 void access_keypad_test(void);                /* 0.132: 'alarm keypad test' */
 int  doorbell_pin(void);                      /* 0.131: the button GPIO, -1 = off */
 int  camera_clip_start(int seconds, char *name_out);   /* core 0: alarm video, recorded from camera_poll */

@@ -548,6 +548,7 @@ static int build_home(char *dst, int max)
     B("</div><h2>Pages</h2><div class=\"cards\">");
     card("/alarm", "Alarm", "state, arm / disarm, zones, keypad and cards, settings");
     card("/lock", "Door access", "open the door, users with codes and cards, who came and when");
+    card("/pins", "Pins", "the 40-pin header: what every pin does, who uses it, switch outputs");
     card("/camera", "Camera", "live picture, photo, exposure, colours, IR light");
     if (intercom_enabled()) card("/door", "Door intercom", "listen to the door, hold to talk");
     card("/term", "Terminal", "the board's shell in the browser (admin)");
@@ -935,6 +936,12 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
                              c->req, (u32)n);
                 return 3;
             }
+            if (plen == -13) {                           /* 0.154: GET /api/pins - the 40-pin header */
+                int n = pins_web_json(c->req, HTTP_REQ);
+                stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+                             c->req, (u32)n);
+                return 3;
+            }
             if (plen == -8) {                            /* 0.148: GET /api/door/audio - u-law straight from the mic ring */
                 char fv[16] = "";
                 if (query) qparam(query, "from", fv, sizeof(fv));
@@ -988,6 +995,10 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
     } else if (!strcmp(path, "/lock")) {                 /* 0.153: door access page */
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                      lock_page, (u32)strlen(lock_page));
+        return 3;
+    } else if (!strcmp(path, "/pins")) {                 /* 0.154: the 40-pin header */
+        stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                     pins_page, (u32)strlen(pins_page));
         return 3;
     } else if (!strcmp(path, "/term")) {                 /* 0.152: web terminal page */
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",

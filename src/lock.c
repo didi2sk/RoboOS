@@ -714,3 +714,10 @@ void lock_cmd(int argc, char **argv)
             "readers: 'alarm keypad ...', 'alarm rfid ...', 'alarm knob ...'; a keypad board at the door: 'alarm remote <this board>'\n"
             "at the keypad: code + # opens; the web page: /lock\n");
 }
+
+/* 0.154 (pins page) */
+const char *lock_pin_use(int p)
+{
+    if (!on || p < 0) return 0;
+    return p == relay ? (magnet ? "door lock relay (magnet)" : "door lock relay") : p == button ? "exit button" : p == sensor ? "door contact" : 0;
+}
