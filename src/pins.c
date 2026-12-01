@@ -49,7 +49,7 @@ int pins_use(int g, char *b, int max)
     b[0] = 0;
     if (alarm_pin_use(g, b, max)) return 1;
     if (!(s = access_pin_use(g)) && !(s = lock_pin_use(g)) && !(s = doorbell_pin_use(g)) && !(s = display_pin_use(g)) &&
-        !(s = dcf_pin_use(g)) && !(s = camera_pin_use(g)) && !(s = sound_pin_use(g))) {
+        !(s = dcf_pin_use(g)) && !(s = camera_pin_use(g)) && !(s = sound_pin_use(g)) && !(s = pwm_pin_use(g))) {
         int m = gpio_mode(g);
         if (g <= 1) s = "HAT ID EEPROM (do not use)";
         else if ((g == 2 || g == 3) && m == 4) s = g == 2 ? "I2C SDA (sensors, displays)" : "I2C SCL (sensors, displays)";
@@ -157,6 +157,8 @@ void pins_poll(void)
     if (save()) kprintf("[PINS] /PINS.TXT not saved (no SD card?)\n");
 }
 
+const char *pins_label(int g) { return g >= 0 && g < 28 ? pc[g].label : ""; }
+
 /* ---------------- web (core 1) ---------------- */
 
 /* mode -1 keep / 0 in / 1 out; pull -1 keep / 0 none / 1 down / 2 up; val -1 keep / 0 / 1 / 2 toggle;
@@ -167,6 +169,7 @@ int pins_web_set(int g, int mode, int pull, int val, int keep, const char *label
     #define FAIL(s) do { const char *s_ = (s); int i_ = 0; for (; s_[i_] && i_ < mmax - 1; i_++) msg[i_] = s_[i_]; msg[i_] = 0; return -1; } while (0)
     if (g < 2 || g > 27) FAIL("GPIO 2-27 (0 and 1 belong to the HAT ID EEPROM)");
     int change = mode >= 0 || pull >= 0 || val >= 0;
+    if (change && pwm_configured(g)) FAIL("a PWM output: use the slider, or 'PWM off' first");
     if (change && !force && pins_use(g, use, sizeof(use))) {
         int n = 0;
         for (const char *s = "in use: "; *s && n < mmax - 1; s++) msg[n++] = *s;
@@ -217,6 +220,7 @@ int pins_web_json(char *b, int max)
         if (pl >= 0) { J(",\"pull\":\""); J(pl == 2 ? "up" : pl == 1 ? "down" : "none"); J("\""); }
         if (altname[g][0]) { J(",\"alt\":\""); J(altname[g]); J("\""); }
         if (pins_use(g, use, sizeof(use))) { J(",\"use\":\""); J(use); J("\""); }
+        if (pwm_capable(g)) { int pp, ph; J(",\"pwmcap\":true"); if (pwm_get(g, &pp, &ph)) { J(",\"pwm\":"); JN(pp); J(",\"hz\":"); JN(ph); } }
         L();
         if (pc[g].label[0]) { J(",\"label\":\""); J(pc[g].label); J("\""); }
         if (pc[g].mode >= 0) J(",\"keep\":true");

@@ -668,7 +668,7 @@ logged_in:;
         if (get) return -13;                              /* ip.c streams pins_web_json */
         if (!post) return fail(405, "use GET or POST");
         char key[16], sv[32], label[32];
-        int pin = -1, mode = -1, pull = -1, val = -1, keep = -1, force = 0, has_label = 0;
+        int pin = -1, mode = -1, pull = -1, val = -1, keep = -1, force = 0, has_label = 0, pwm = -9, hz = 0;
         long n = 0;
         jp = body; jend = body + blen; jerr = 0;
         if (!eat('{')) return fail(400, "expected {\"pin\":17,\"mode\":\"in|out\",\"value\":0|1|\"toggle\",\"pull\":\"up|down|none\",\"label\":\"..\",\"keep\":true}");
@@ -686,10 +686,27 @@ logged_in:;
             else if (!strcmp(key, "label") && k == J_STR) { scopy(label, sv, sizeof(label)); has_label = 1; }
             else if (!strcmp(key, "keep") && bv >= 0) keep = bv;
             else if (!strcmp(key, "force") && bv >= 0) force = bv;
-            else return fail(400, "keys: pin (number), mode in|out, value 0|1|\"toggle\", pull up|down|none, label, keep true|false, force true");
+            else if (!strcmp(key, "pwm") && k == J_NUM && n >= 0 && n <= 100) pwm = (int)n;
+            else if (!strcmp(key, "pwm") && k == J_STR && (!strcmp(sv, "on") || !strcmp(sv, "off") || !strcmp(sv, "free"))) pwm = sv[1] == 'n' ? -2 : sv[1] == 'f' ? 0 : -3;
+            else if (!strcmp(key, "hz") && k == J_NUM && n >= 50 && n <= 20000) hz = (int)n;
+            else return fail(400, "keys: pin (number), mode in|out, value 0|1|\"toggle\", pull up|down|none, label, keep true|false, force true, pwm 0-100|\"on\"|\"off\"|\"free\", hz 50-20000");
         } while (eat(','));
         if (!eat('}')) return fail(400, "expected ',' or '}'");
         char msg[96];
+        if (pwm != -9 || hz) {                            /* 0.155: a PWM output (pwm.c; core 0 does it) */
+            const char *e = 0;
+            if (mode >= 0 || pull >= 0 || val >= 0 || keep >= 0) e = "pwm cannot be mixed with mode / value / pull / keep";
+            else if (pwm != -3 && !pwm_configured(pin) && !force && pins_use(pin, msg, sizeof(msg))) {
+                head(409);
+                put("{\"ok\":false,\"message\":\"in use: "); put(msg); put("\"}\n");
+                return olen;
+            }
+            else e = pwm_request(pin, pwm == -9 ? -1 : pwm, hz);
+            if (!e && has_label) pins_web_set(pin, -1, -1, -1, -1, label, 0, msg, sizeof(msg));
+            head(e ? 400 : 200);
+            put("{\"ok\":"); put(e ? "false" : "true"); put(",\"message\":"); put_str(e ? e : ""); put("}\n");
+            return olen;
+        }
         int r = pins_web_set(pin, mode, pull, val, keep, has_label ? label : 0, force, msg, sizeof(msg));
         head(r == 0 ? 200 : r == -2 ? 409 : 400);
         put("{\"ok\":"); put(r ? "false" : "true"); put(",\"message\":"); put_str(msg); put("}\n");

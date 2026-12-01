@@ -2,7 +2,7 @@
 #include "usb.h"
 #include "sd.h"
 
-#define VERSION "0.154"
+#define VERSION "0.155"
 
 const char *os_version(void) { return VERSION; }
 /* found by 'update' / POST /api/update in a kernel8.img: only a RoboOS kernel may replace the running one */
@@ -133,7 +133,8 @@ void kernel_main(void)
     display_boot();                      /* I2C: OLED / LCD display (/DISPLAY.TXT) */
     doorbell_boot();                     /* /DOORBELL.TXT: doorbell button + door radar */
     pins_boot();                         /* 0.154: /PINS.TXT - labels + pins set at boot (before the modules: they win) */
-    lock_boot();                         /* 0.153: /LOCK.TXT - door access (before the alarm: its readers) */
+    lock_boot();
+    pwm_boot();                          /* 0.155: /PWM.TXT - PWM outputs come back at the level they had */                         /* 0.153: /LOCK.TXT - door access (before the alarm: its readers) */
     alarm_boot();
     intercom_prepare();                  /* 0.148: /INTERCOM.TXT - door voice on /door */
     pco_prepare();                       /* 0.146: /PCO.TXT - SIA DC-09 reports to a monitoring centre */

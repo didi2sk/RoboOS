@@ -373,6 +373,24 @@ int  pins_use(int g, char *b, int max);
 int  pins_web_json(char *b, int max);
 int  pins_web_set(int g, int mode, int pull, int val, int keep, const char *label, int force, char *msg, int mmax);
 extern const char pins_page[];
+const char *pins_label(int g);
+/* pwm.c (0.155): hardware PWM outputs on GPIO12 / 13 / 18 / 19 */
+void pwm_boot(void);
+void pwm_poll(void);                           /* core 0, con_trygetc */
+void pwm_cmd(int argc, char **argv);
+int  pwm_capable(int pin);
+int  pwm_configured(int pin);
+int  pwm_get(int pin, int *pct, int *hz);
+const char *pwm_set(int pin, int pct, int hz);      /* core 0; pct -1 as is, -2 on, -3 free */
+const char *pwm_request(int pin, int pct, int hz);  /* any core */
+const char *pwm_pin_use(int p);
+u32  pwm_dim_ctl(void);
+void pwm_dim_hold(int on);
+int  pwm_mqtt_next(char *sub, int smax, char *pl, int pmax, int *retain);
+void pwm_mqtt_resend(void);
+void pwm_mqtt_cmd(int pin, const char *p, int plen);
+void sound_pwm_clock(int force);
+void sound_pwm_mute(int ch);
 int  gpio_pull_last(int pin);                  /* -1 = never set by RoboOS, 0 none, 1 down, 2 up */
 int  alarm_pin_use(int p, char *b, int max);
 const char *access_pin_use(int p);

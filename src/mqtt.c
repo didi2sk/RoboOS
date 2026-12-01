@@ -293,6 +293,35 @@ static void ha_lock(void)
     }
     lock_mqtt_resend();
 }
+/* 0.155: PWM outputs as dimmable lights (the pin's label from the pins page is the name) */
+static void ha_pwm(void)
+{
+    static const int pp[4] = { 12, 13, 18, 19 };
+    char t[128], node[40], ps[4];
+    int n = 0;
+    for (const char *s = net_name(); *s && n < 39; s++) node[n++] = (*s == '-' || *s == '.') ? '_' : *s;
+    node[n] = 0;
+    for (int k = 0; k < 4; k++) {
+        ps[0] = (char)('0' + pp[k] / 10); ps[1] = (char)('0' + pp[k] % 10); ps[2] = 0;
+        jn = 0;
+        ja("homeassistant/light/"); ja(node); ja("/pwm"); ja(ps); ja("/config");
+        memcpy(t, js, (size_t)jn + 1);
+        jn = 0;
+        if (pwm_configured(pp[k])) {
+            const char *lb = pins_label(pp[k]);
+            ja("{\"name\":\""); if (lb[0]) ja(lb); else { ja("PWM GPIO"); ja(ps); }
+            ja("\",\"command_topic\":\""); ja(base); ja("/set/pwm/"); ja(ps);
+            ja("\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"state_topic\":\""); ja(base); ja("/pwm/"); ja(ps);
+            ja("/state\",\"brightness_command_topic\":\""); ja(base); ja("/set/pwm/"); ja(ps);
+            ja("\",\"brightness_state_topic\":\""); ja(base); ja("/pwm/"); ja(ps);
+            ja("\",\"brightness_scale\":100,\"on_command_type\":\"brightness\",\"unique_id\":\""); ja(node); ja("_pwm"); ja(ps); ja("\"");
+            ha_dev(node);
+        }
+        publish_raw(t, js, jn, 1);
+    }
+    pwm_mqtt_resend();
+}
+
 static void ha_alarm_step(void)
 {
     char t[128], node[40], nm[24];
@@ -350,6 +379,7 @@ static void ha_discovery(void)
     ha_camera();
     ha_alarm();
     ha_lock();
+    ha_pwm();
     alarm_mqtt_resend();
     ha_one("cpu", "CPU temperature", "\\u00b0C", "temperature");
     if (h & 1) ha_one("temp", "Temperature", "\\u00b0C", "temperature");
@@ -392,6 +422,12 @@ static void incoming(const char *t, int tl, const char *p, int pl)
         gt[gn++] = (char)('0' + pin % 10);
         gt[gn] = 0;
         publish(gt, gpio_get(pin) ? "1" : "0", 1);
+        return;
+    }
+    if (!strncmp(sub, "set/pwm/", 8)) {                   /* 0.155: 0-100 / ON / OFF */
+        int pin = 0, k = 8;
+        while (sub[k] >= '0' && sub[k] <= '9' && pin < 100) pin = pin * 10 + (sub[k++] - '0');
+        if (!sub[k] && k > 8) pwm_mqtt_cmd(pin, p, pl);
         return;
     }
     if (!strcmp(sub, "set/publish")) { publish_state(); return; }
@@ -581,7 +617,7 @@ void mqtt_poll(int have_ip)
     case M_UP:
         if (now - last_rx > (KEEPALIVE + KEEPALIVE / 2) * 1000000ULL) { drop("broker silent (keep-alive)", 1); return; }
         if (big_on) { big_pump(); return; }               /* the photo first */
-        if (rediscover) { rediscover = 0; if (discovery) { ha_camera(); ha_alarm(); ha_lock(); } alarm_mqtt_resend(); lock_mqtt_resend(); }
+        if (rediscover) { rediscover = 0; if (discovery) { ha_camera(); ha_alarm(); ha_lock(); ha_pwm(); } alarm_mqtt_resend(); lock_mqtt_resend(); pwm_mqtt_resend(); }
         if (now - last_tx > (KEEPALIVE / 2) * 1000000ULL) { txn = 5; send_packet(0xC0); }   /* PINGREQ */
         if (interval > 0 && now >= next_state) { publish_state(); next_state = now + (u64)interval * 1000000; }
         { struct ble_th b; if (bt_ble_next(&b)) ble_publish(&b); }   /* Bluetooth thermometers, one per poll */
@@ -589,7 +625,8 @@ void mqtt_poll(int have_ip)
             if (ha_al) ha_alarm_step();
             else { static char ap[600]; char as[32]; int rt = 0;
                    if (alarm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
-                   else if (lock_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt); }
+                   else if (lock_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
+                   else if (pwm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt); }
         }
         return;
     }

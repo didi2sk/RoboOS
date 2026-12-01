@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.154**
+Current version: **0.155**
 
 ## Supported boards
 
@@ -551,6 +551,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.152: web terminal: the board's shell in the browser (page `/term`, `GET|POST /api/term`, admin) - the same console as HDMI/UART, with colours, history and the full-screen editor.
 0.153: door access control (`lock`, page `/lock`): users with a code and / or a card open the lock relay, log of who came, exit button, door contact, Home Assistant lock; works with the alarm and its keypad terminals (one board or keypad board + controller).
 0.154: pins page (`/pins`, command `pins`): the whole 40-pin header with function, level, pull, who uses each pin (alarm, lock, keypad, doorbell ...), own labels, switching outputs / inputs, pins remembered in `/PINS.TXT`.
+0.155: hardware PWM outputs (`pwm`, slider on `/pins`, MQTT / Home Assistant dimmable light) on GPIO12 / 13 / 18 / 19 - the IoT shield's OUT3 can dim a LED strip; shares the PWM block with the jack sound.
 0.143: FIX Pi 3B+: straight to a 100 Mbit board (Pi 3B) it said `link up, 1000 Mbit` and set its MAC to 1000 while the wire ran at 100 = nothing got through; 1000 is now taken only when the 1000BASE-T receivers report OK.
 0.142: Pi 3B+: the LEDs on the network jack are switched on (RoboOS never enabled them); `net` shows what the PHY sees (link, auto-negotiation, what the other side offers, 1000 Mbit).
 0.141: FIX: while WiFi carried the traffic, a cable plugged in was never noticed (the link was only checked while frames were read from the cable) - so cable + WiFi (0.140) did not use the cable.
@@ -747,6 +748,29 @@ pins keep 12              set GPIO12 like now after every boot      pins forget 
 `/PINS.TXT`: `<gpio> <in|out|-> <up|down|none or 0|1> <label>`, e.g. `12 out 1 Garden light`, `16 in up Window`.
 API: `GET /api/pins`, `POST /api/pins {"pin":12,"mode":"out","value":1,"pull":"none","label":"Garden light","keep":true}`
 (any of the keys; `"value":"toggle"`; `"force":true` for a pin in use, else 409).
+
+### PWM outputs: dimming a LED strip, a fan, a small motor (0.155)
+
+Hardware PWM (the chip makes the pulses itself: exact, no flicker) on **GPIO12, 13, 18 and 19**. On the IoT shield
+GPIO12 = **OUT3** (MOSFET Q3), so a 12 / 24 V LED strip between V+ and OUT3 can be dimmed. OUT4 (GPIO16) has no
+hardware PWM - on / off only.
+
+```
+pwm 12 40            GPIO12 at 40 %          pwm 12 40 250     ... at 250 Hz (50-20000, default 1000)
+pwm 12 off | on      0 % / the last level    pwm 12 free       a plain pin again
+pwm                  the outputs
+```
+
+On the web page **/pins** these four pins get a slider and a frequency list. MQTT: `<base>/set/pwm/12` = `0`-`100`,
+`ON`, `OFF`; the state is in `<base>/pwm/12` (percent) and `<base>/pwm/12/state`. Home Assistant gets a **dimmable
+light** for every PWM output (its name is the pin's label from the pins page). API:
+`POST /api/pins {"pin":12,"pwm":40,"hz":1000}` (`"pwm":"on"|"off"|"free"`). The level is kept in `/PWM.TXT` and comes
+back after a reboot.
+
+GPIO12 and 18 share one PWM channel, GPIO13 and 19 the other - one pin of each pair at a time. The chip has only one
+PWM block and the sound on the jack / GPIO18-19 uses it too: while an output is dimmed, tones (beeps, the siren wail)
+play on the other channel only (one side of the jack), and while a WAV or a video sound plays, the dimmed outputs are
+plain on / off (50 % and more = on) and return to PWM afterwards. `sound out i2s` has no such limit.
 
 ### Users: a login for the web page and the API (optional)
 

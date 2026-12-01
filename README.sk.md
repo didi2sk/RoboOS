@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.154**
+Aktuálna verzia: **0.155**
 
 ## Podporované dosky
 
@@ -547,6 +547,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.152: webový terminál: príkazový riadok dosky v prehliadači (stránka `/term`, `GET|POST /api/term`, admin) - tá istá konzola ako HDMI/UART, s farbami, históriou aj editorom na celú obrazovku.
 0.153: prístupový systém (`lock`, stránka `/lock`): používatelia s kódom a / alebo kartou otvárajú relé zámku, záznam príchodov, odchodové tlačidlo, dverový kontakt, zámok v Home Assistant; funguje spolu s alarmom a jeho klávesnicovými terminálmi (jedna doska alebo klávesnica + ústredňa).
 0.154: stránka pinov (`/pins`, príkaz `pins`): celý 40-pinový konektor s funkciou, úrovňou, pullom, kto ktorý pin používa (alarm, zámok, klávesnica, zvonček ...), vlastné popisy, prepínanie výstupov / vstupov, piny zapamätané v `/PINS.TXT`.
+0.155: hardvérové PWM výstupy (`pwm`, posuvník na `/pins`, MQTT / stmievateľné svetlo v Home Assistant) na GPIO12 / 13 / 18 / 19 - OUT3 na IoT shielde vie stmievať LED pásik; PWM blok zdieľa so zvukom na jacku.
 0.143: OPRAVA Pi 3B+: priamo s doskou na 100 Mbit (Pi 3B) hlásil `link up, 1000 Mbit` a nastavil MAC na 1000, hoci kábel bežal na 100 = nič neprešlo; 1000 sa teraz berie, len keď prijímače 1000BASE-T hlásia OK.
 0.142: Pi 3B+: LED na sieťovom konektore sa zapnú (RoboOS ich nikdy nezapínal); `net` ukáže, čo vidí PHY (linka, auto-negotiation, čo ponúka druhá strana, 1000 Mbit).
 0.141: OPRAVA: kým išla prevádzka cez WiFi, zapojený kábel sa nikdy nezistil (linka sa kontrolovala len pri čítaní rámcov z kábla) - preto kábel + WiFi (0.140) kábel nepoužil.
@@ -739,6 +740,28 @@ pins keep 12              GPIO12 nastav po každom štarte ako teraz      pins f
 `/PINS.TXT`: `<gpio> <in|out|-> <up|down|none alebo 0|1> <popis>`, napr. `12 out 1 Svetlo zahrada`, `16 in up Okno`.
 API: `GET /api/pins`, `POST /api/pins {"pin":12,"mode":"out","value":1,"pull":"none","label":"Svetlo zahrada","keep":true}`
 (ľubovoľné z kľúčov; `"value":"toggle"`; `"force":true` pre používaný pin, inak 409).
+
+### PWM výstupy: stmievanie LED pásika, ventilátor, malý motor (0.155)
+
+Hardvérové PWM (impulzy robí priamo čip: presné, bez blikania) na **GPIO12, 13, 18 a 19**. Na IoT shielde je
+GPIO12 = **OUT3** (MOSFET Q3), takže LED pásik 12 / 24 V medzi V+ a OUT3 sa dá stmievať. OUT4 (GPIO16) hardvérové
+PWM nemá - len zapnúť / vypnúť.
+
+```
+pwm 12 40            GPIO12 na 40 %          pwm 12 40 250     ... pri 250 Hz (50-20000, predvolene 1000)
+pwm 12 off | on      0 % / posledná úroveň   pwm 12 free       znova obyčajný pin
+pwm                  výstupy
+```
+
+Na webovej stránke **/pins** majú tieto štyri piny posuvník a zoznam frekvencií. MQTT: `<base>/set/pwm/12` = `0`-`100`,
+`ON`, `OFF`; stav je v `<base>/pwm/12` (percentá) a `<base>/pwm/12/state`. Home Assistant dostane pre každý PWM výstup
+**stmievateľné svetlo** (meno = popis pinu zo stránky pinov). API: `POST /api/pins {"pin":12,"pwm":40,"hz":1000}`
+(`"pwm":"on"|"off"|"free"`). Úroveň sa ukladá do `/PWM.TXT` a po reštarte sa vráti.
+
+GPIO12 a 18 zdieľajú jeden PWM kanál, GPIO13 a 19 druhý - z každej dvojice vždy len jeden pin. Čip má len jeden PWM
+blok a používa ho aj zvuk na jacku / GPIO18-19: kým je výstup stmievaný, tóny (pípanie, siréna) hrajú len na druhom
+kanáli (jedna strana jacku), a kým hrá WAV alebo zvuk videa, stmievané výstupy sú len zapnuté / vypnuté (50 % a viac
+= zapnuté) a potom sa vrátia do PWM. `sound out i2s` toto obmedzenie nemá.
 
 ### Používatelia: prihlásenie na webovú stránku a API (voliteľné)
 
