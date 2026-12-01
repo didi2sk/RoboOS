@@ -25,12 +25,23 @@ static int fn[32], lvl[32], key_r = -1, key_c = -1;
 static const int R[4] = { 13, 19, 26, 21 }, C[4] = { 20, 7, 18, 6 };
 static void gpio_func(int p, int f) { fn[p] = f; }
 static void gpio_pull(int p, int m) {}
-static void gpio_set(int p, int on) { lvl[p] = on; }
+/* ---- TTP229 touch pad (0.156): SCL 20, SDO 21; falling edge n -> SDO = pad n (low = touched); 2 ms idle resets ---- */
+static int tp_test, tp_pad = -1, tp_idx = -1, tp_stuck; static u64 tp_last;
+static void gpio_set(int p, int on)
+{
+    if (tp_test && p == 20) {
+        if (now_us - tp_last > 2000) tp_idx = -1;
+        if (lvl[20] && !on) tp_idx++;
+        tp_last = now_us;
+    }
+    lvl[p] = on;
+}
 /* the real wiring: key (r, c) joins line PR[r] with line PC[c]; -1 = that keypad wire sits on GND (0.130) */
 static int PR[4] = { 13, 19, 26, 21 }, PC[4] = { 20, 7, 18, 6 };
 static int low_by(int q) { return q == -1 || (q >= 0 && fn[q] == 1 && lvl[q] == 0); }
 static int gpio_get(int p)
 {
+    if (tp_test) return p == 21 ? (tp_stuck ? 0 : !(tp_idx == tp_pad && !lvl[20])) : 1;
     if (knob_test && is_knob(p)) return knob_lvl[p];
     if (key_r < 0) return 1;
     int a = PR[key_r], b = PC[key_c];
@@ -263,6 +274,26 @@ int main(void)
     access_text(t, sizeof(t));
     check("settings text has the knob line", strstr(t, "knob 6 13 19 26 21") != 0);
     check("knob pins are taken", access_uses_pin(19) && access_uses_pin(21));
+    /* 0.156: TTP229 touch pad (SCL 20, SDO 21) */
+    setline("knob off"); knob_test = 0; tp_test = 1; lvl[20] = 1;
+    check("touch line accepted", setline("keypad touch") == 0);
+    check("touch: one pin only refused", setline("keypad touch 20") != 0);
+    setline("keypad touch");
+    access_setup(); gn = 0; got[0] = 0;
+    { static const int pads[] = { 1, 2, 3, 10, 11, 12, 13, 16, 9 };
+      for (unsigned i = 0; i < sizeof(pads) / sizeof(pads[0]); i++) { tp_pad = pads[i] - 1; run_ms(60); tp_pad = -1; run_ms(60); } }
+    printf("    touch keys \"%s\"\n", got);
+    check("touch: pads 1 2 3 10 11 12 13 16 9 -> 1 2 3 0 * # A D 9", !strcmp(got, "1230*#AD9"));
+    gn = 0; got[0] = 0;
+    tp_pad = 4; run_ms(600); tp_pad = -1; run_ms(60);
+    check("touch: a held pad counts once", !strcmp(got, "5"));
+    gn = 0; got[0] = 0;
+    tp_stuck = 1; run_ms(300); tp_stuck = 0; run_ms(2500);
+    check("touch: SDO stuck low = no keys", gn == 0);
+    tp_pad = 6; run_ms(60); tp_pad = -1; run_ms(60);
+    check("touch: works again after the stuck line", !strcmp(got, "7"));
+    setline("keypad touch 13 19 grid"); access_text(t, sizeof(t));
+    check("touch settings text + pins", strstr(t, "keypad touch 13 19 grid") != 0 && access_uses_pin(13) && access_uses_pin(19) && !access_uses_pin(20));
     printf(errors ? "%d WRONG\n" : "all OK\n", errors);
     return errors != 0;
 }

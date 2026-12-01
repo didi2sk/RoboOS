@@ -17,6 +17,13 @@
  *   keypad i2c [addr] [swap]
  *        the same keypad behind a PCF8574 (default 0x20; PCF8574A = 0x38-0x3F - but 0x38 is also the AHT20):
  *        P0-P3 rows, P4-P7 columns ("swap" = the other way round). Every 30 ms: 4 x (write the row byte, read).
+ *   keypad touch [<scl> <sdo>] [grid]
+ *        0.156: capacitive 16-key touch pad with a TTP229-BSF (blue board, pads numbered 1-16, pins VCC GND SCL SDO
+ *        OUT1-8). NOT I2C in spite of the pin names: a 2-wire serial - SCL idles high, 16 clock pulses, after each
+ *        falling edge SDO = pad n (low = touched). Default GPIO20 / GPIO21 (header pins 38 / 40, GND = 39), 3.3 V.
+ *        Read every 10 ms (the chip resets its shifter after 2 ms without a clock). Pads 1-9 = '1'-'9', 10 = '0',
+ *        11 = '*', 12 = '#', 13-16 = 'A'-'D'; "grid" = the 4x4 layout 123A / 456B / 789C / *0#D by position.
+ *        The board must be in 16-key mode (jumper P1-3 "TP2" closed), else only pads 1-8 work.
  *   rfid rc522 [rst]
  *        MFRC522 13.56 MHz reader on SPI0 (CE0 GPIO8, MISO 9, MOSI 10, SCLK 11, 3.3 V!), RST on a GPIO (held
  *        high) or wired to 3.3 V. Every 250 ms: REQA, anticollision (cascade level 1 + 2 = 4 or 7 byte UID),
@@ -42,9 +49,12 @@
 #define GPFEN0 (MMIO_BASE + 0x200058)
 
 static const char lay[4][5] = { "123A", "456B", "789C", "*0#D" };
+static const char tlay[17] = "1234567890*#ABCD";          /* touch pad n (TTP229) by its printed number */
 
 /* settings */
-static int kp_type;                        /* 0 none, 1 gpio, 2 i2c */
+static int kp_type;                        /* 0 none, 1 gpio, 2 i2c, 3 touch (TTP229) */
+static int tp_scl = 20, tp_sdo = 21, tp_grid;
+static u32 tp_raw;                         /* the last 16 bits read, bit n = pad n+1 touched */
 static int kr[4], kc[4], nkc = 3;
 static int ki2c = 0x20, kswap;
 static int rf_type;                        /* 0 none, 1 rc522, 2 wiegand */
@@ -141,6 +151,13 @@ int access_set(int n, char **w)
             kp_type = 1;
             return 0;
         }
+        if (!strcmp(w[1], "touch")) {                    /* 0.156: TTP229 16-key touch pad */
+            int p[2] = { 20, 21 }, np = 0, grid = 0;
+            for (int i = 2; i < n; i++) { if (!strcmp(w[i], "grid")) grid = 1; else if (np < 2 && !gp(w[i], &p[np])) np++; else return -1; }
+            if (np == 1 || p[0] == p[1]) return -1;
+            tp_scl = p[0]; tp_sdo = p[1]; tp_grid = grid; kp_type = 3;
+            return 0;
+        }
         if (!strcmp(w[1], "i2c")) {
             int a = 0x20, sw = 0;
             for (int i = 2; i < n; i++) { if (!strcmp(w[i], "swap")) sw = 1; else if (num(w[i], &a) || a < 8 || a > 0x77) return -1; }
@@ -195,6 +212,10 @@ int access_text(char *b, int max)
         n = put(b, n, max, "keypad gpio");
         for (int i = 0; i < 4; i++) { n = put(b, n, max, " "); n = kr[i] < 0 ? put(b, n, max, "gnd") : putn(b, n, max, kr[i]); }
         for (int i = 0; i < nkc; i++) { n = put(b, n, max, " "); n = kc[i] < 0 ? put(b, n, max, "gnd") : putn(b, n, max, kc[i]); }
+        n = put(b, n, max, "\r\n");
+    } else if (kp_type == 3) {
+        n = put(b, n, max, "keypad touch "); n = putn(b, n, max, tp_scl); n = put(b, n, max, " "); n = putn(b, n, max, tp_sdo);
+        if (tp_grid) n = put(b, n, max, " grid");
         n = put(b, n, max, "\r\n");
     } else if (kp_type == 2) {
         n = put(b, n, max, "keypad i2c "); n = puth(b, n, max, ki2c); if (kswap) n = put(b, n, max, " swap"); n = put(b, n, max, "\r\n");
@@ -407,6 +428,7 @@ void access_setup(void)
         for (int i = 0; i < 4; i++) if (kr[i] >= 0) { gpio_func(kr[i], 0); gpio_pull(kr[i], 2); }
         for (int i = 0; i < nkc; i++) if (kc[i] >= 0) { gpio_func(kc[i], 0); gpio_pull(kc[i], 2); }
     }
+    if (kp_type == 3) { gpio_set(tp_scl, 1); gpio_func(tp_scl, 1); gpio_set(tp_scl, 1); gpio_func(tp_sdo, 0); gpio_pull(tp_sdo, 2); }
     kp_last = kp_cand = -1; kp_cnt = 0; kp_err = 0; kp_retry = 0;
     if (kn_on) {
         int p[5] = { kn_a, kn_b, kn_push, kn_ok, kn_back };
@@ -439,6 +461,7 @@ int access_uses_pin(int p)
 {
     if (p < 0) return 0;
     if (kp_type == 1) { for (int i = 0; i < 4; i++) if (kr[i] == p) return 1; for (int i = 0; i < nkc; i++) if (kc[i] == p) return 1; }
+    if (kp_type == 3 && (p == tp_scl || p == tp_sdo)) return 1;
     if (rf_type == 1 && ((p >= 8 && p <= 11) || p == rf_rst)) return 1;
     if (rf_type == 2 && (p == wd0 || p == wd1)) return 1;
     if (kn_on && (p == kn_a || p == kn_b || p == kn_push || p == kn_ok || p == kn_back)) return 1;
@@ -447,6 +470,25 @@ int access_uses_pin(int p)
 
 static int testing;                                       /* 0.132: 'alarm keypad test' runs - no events */
 
+/* 0.156: TTP229-BSF touch pad: 16 clock pulses, SDO low after falling edge n = pad n touched.
+ * -1 nothing, 0-15 the pad, -2 = SDO low on all 16 bits (not connected to 3.3 V / shorted) */
+static int scan_touch(void)
+{
+    int first = -1, cnt = 0;
+    u32 raw = 0;
+    for (int i = 0; i < 16; i++) {
+        gpio_set(tp_scl, 0);
+        delay_us(20);
+        if (!gpio_get(tp_sdo)) { raw |= 1u << i; cnt++; if (first < 0) first = i; }
+        gpio_set(tp_scl, 1);
+        delay_us(20);
+    }
+    tp_raw = raw;
+    if (cnt == 16) return -2;
+    return first;
+}
+static char key_ch(int k) { return kp_type == 3 && !tp_grid ? tlay[k & 15] : lay[(k / 4) & 3][k % 4]; }
+
 /* core 0: 1 = a key in *key, 2 = a card (hex) in uid, 0 = nothing */
 int access_poll(char *key, char *uid, int umax)
 {
@@ -454,13 +496,13 @@ int access_poll(char *key, char *uid, int umax)
     u64 t = timer_us();
     if (kp_type && t >= next_kp && t >= kp_retry) {
         next_kp = t + (kp_type == 2 ? 30000 : 10000);
-        int k = kp_type == 1 ? scan_gpio() : scan_i2c();
+        int k = kp_type == 1 ? scan_gpio() : kp_type == 3 ? scan_touch() : scan_i2c();
         if (k == -2) { kp_err++; kp_retry = t + 2000000; }
         else {
             if (k == kp_cand) { if (kp_cnt < 3) kp_cnt++; } else { kp_cand = k; kp_cnt = 1; }
             if (kp_cnt == 2 && kp_cand != kp_last) {
                 kp_last = kp_cand;
-                if (kp_cand >= 0) { char c[2] = { lay[kp_cand / 4][kp_cand % 4], 0 }; push(1, c); }
+                if (kp_cand >= 0) { char c[2] = { key_ch(kp_cand), 0 }; push(1, c); }
             }
         }
     }
@@ -519,7 +561,31 @@ int access_poll(char *key, char *uid, int umax)
  * A line that is L with no key pressed = it sits on a GND pin (the connector is shifted) or a key is stuck. */
 void access_keypad_test(void)
 {
-    if (kp_type != 1) { kprintf("only for a keypad on GPIO pins ('alarm keypad plug|shield|gpio')\n"); return; }
+    if (kp_type == 3) {                                   /* touch pad: the key + the 16 raw bits */
+        access_setup();
+        testing = 1;
+        kprintf("touch pad test for 30 s (SCL GPIO%d, SDO GPIO%d) - touch the pads one by one (a key / Enter ends it)\n", tp_scl, tp_sdo);
+        kprintf("each line: the key, then pads 1-16 (X = touched). Nothing ever = wiring / power; all X = SDO stuck low.\n");
+        u32 was = 0xFFFFFFFF;
+        u64 end = timer_us() + 30000000ULL;
+        while (timer_us() < end) {
+            if (con_trygetc() >= 0) break;
+            int k = scan_touch();
+            if (tp_raw != was) {
+                char l[20];
+                for (int i = 0; i < 16; i++) l[i] = (tp_raw >> i) & 1 ? 'X' : '.';
+                l[16] = 0;
+                if (k >= 0) kprintf("key %c   pad %2d   %s\n", key_ch(k), k + 1, l);
+                else kprintf("key -            %s%s\n", l, k == -2 ? "   SDO is low all the time" : "");
+                was = tp_raw;
+            }
+            delay_us(10000);
+        }
+        testing = 0;
+        kprintf("test over\n");
+        return;
+    }
+    if (kp_type != 1) { kprintf("only for a keypad on GPIO pins or a touch pad ('alarm keypad plug|shield|gpio|touch')\n"); return; }
     access_setup();
     testing = 1;
     kprintf("keypad test for 30 s - press the keys one by one (a key on the USB keyboard / Enter ends it)\n");
@@ -558,7 +624,10 @@ void access_info(void)
         kprintf(", columns");
         for (int i = 0; i < nkc; i++) { if (kc[i] < 0) kprintf(" gnd"); else kprintf(" %d", kc[i]); }
         kprintf(" (4x%d), keys %u%s%c\n", nkc, keys_read, keys_read ? ", last " : "", keys_read ? last_key : ' ');
-    } else if (kp_type == 2)
+    } else if (kp_type == 3)
+        kprintf("  touch keypad TTP229: SCL GPIO%d, SDO GPIO%d%s: %s, keys %u%s%c\n", tp_scl, tp_sdo, tp_grid ? " (grid layout)" : "",
+                kp_err && kp_retry > timer_us() ? "SDO stuck LOW (wiring / power?)" : "ok", keys_read, keys_read ? ", last " : "", keys_read ? last_key : ' ');
+    else if (kp_type == 2)
         kprintf("  keypad on I2C 0x%x (PCF8574, rows P%s): %s, keys %u\n", ki2c, kswap ? "4-7" : "0-3",
                 kp_err && kp_retry > timer_us() ? "NOT answering" : "ok", keys_read);
     if (rf_type == 1) {
@@ -577,6 +646,7 @@ const char *access_pin_use(int p)
 {
     if (p < 0) return 0;
     if (kp_type == 1) { for (int i = 0; i < 4; i++) if (kr[i] == p) return "keypad row"; for (int i = 0; i < nkc; i++) if (kc[i] == p) return "keypad column"; }
+    if (kp_type == 3) { if (p == tp_scl) return "touch keypad SCL (clock)"; if (p == tp_sdo) return "touch keypad SDO (data)"; }
     if (rf_type == 1) { if (p == rf_rst) return "RC522 card reader reset"; if (p >= 8 && p <= 11) return "RC522 card reader (SPI)"; }
     if (rf_type == 2) { if (p == wd0) return "Wiegand reader D0"; if (p == wd1) return "Wiegand reader D1"; }
     if (kn_on) { if (p == kn_a) return "knob A"; if (p == kn_b) return "knob B"; if (p == kn_push) return "knob push";

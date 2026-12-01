@@ -1781,7 +1781,7 @@ void alarm_cmd(int argc, char **argv)
         char *ww[12]; char cp[96]; int kk = 0; scopy(cp, l, sizeof(cp));
         for (char *q = cp; *q && kk < 12; ) { while (*q == ' ') *q++ = 0; if (!*q) break; ww[kk++] = q; while (*q && *q != ' ') q++; }
         if (access_set(kk, ww)) {
-            kprintf("alarm keypad plug [reversed]  |  alarm keypad shield  |  alarm keypad gpio [<r1> .. <c4>] (a pin may be gnd)  |  alarm keypad i2c [addr] [swap]  |  alarm keypad off\n"
+            kprintf("alarm keypad plug [reversed]  |  alarm keypad shield  |  alarm keypad gpio [<r1> .. <c4>] (a pin may be gnd)  |  alarm keypad i2c [addr] [swap]  |  alarm keypad touch [<scl> <sdo>] [grid]  |  alarm keypad off\n"
                     "alarm rfid rc522 [rst gpio]  |  alarm rfid wiegand <d0> <d1>  |  alarm rfid off\n"
                     "alarm knob [<tra> <trb> <push> <confirm> <back>] [reverse]  |  alarm knob off   (default pins 31 33 35 37 40)\n");
             char e2[80]; static char b2[3072]; cfg_text(b2, sizeof(b2), 1); lock(); parse(b2, 0, e2, sizeof(e2)); unlock();   /* undo */
@@ -1830,6 +1830,8 @@ void alarm_cmd(int argc, char **argv)
                 "                                  (GPIO 5 6 13 19 rows, 12 16 20 21 columns; not with the IoT shield)\n"
                 "       alarm keypad gpio <r1> <r2> <r3> <r4> <c1> <c2> <c3> [c4]   other pins\n"
                 "       alarm keypad i2c [addr] [swap]   keypad on a PCF8574 (default 0x20)   |  alarm keypad off\n"
+                "       alarm keypad touch [<scl> <sdo>] [grid]   16-key touch pad TTP229 (not I2C!): SCL GPIO20 = pin 38, SDO GPIO21 = pin 40,\n"
+                "                                  3.3 V; pads 1-9, 10 = 0, 11 = *, 12 = #, 13-16 = A-D ('grid' = 123A/456B/789C/*0#D)\n"
                 "       alarm rfid rc522 [rst]     RC522 card reader on SPI0 (GPIO8-11)\n"
                 "       alarm knob                 rotary knob + CONFIRM / BACK: GPIO 6 13 19 26 21 = pins 31 33 35 37 40\n"
                 "                                  (turn = digit, push = add it, BACK = delete, CONFIRM = #); 'reverse' turns the other way\n"

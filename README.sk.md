@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.155**
+Aktuálna verzia: **0.156**
 
 ## Podporované dosky
 
@@ -548,6 +548,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.153: prístupový systém (`lock`, stránka `/lock`): používatelia s kódom a / alebo kartou otvárajú relé zámku, záznam príchodov, odchodové tlačidlo, dverový kontakt, zámok v Home Assistant; funguje spolu s alarmom a jeho klávesnicovými terminálmi (jedna doska alebo klávesnica + ústredňa).
 0.154: stránka pinov (`/pins`, príkaz `pins`): celý 40-pinový konektor s funkciou, úrovňou, pullom, kto ktorý pin používa (alarm, zámok, klávesnica, zvonček ...), vlastné popisy, prepínanie výstupov / vstupov, piny zapamätané v `/PINS.TXT`.
 0.155: hardvérové PWM výstupy (`pwm`, posuvník na `/pins`, MQTT / stmievateľné svetlo v Home Assistant) na GPIO12 / 13 / 18 / 19 - OUT3 na IoT shielde vie stmievať LED pásik; PWM blok zdieľa so zvukom na jacku.
+0.156: dotyková klávesnica TTP229-BSF (16 kapacitných plôšok, dvojvodičová sériová linka - nie I2C): `alarm keypad touch [scl sdo]`, funguje pre alarm, prístupový systém aj terminály; `alarm keypad test` ukáže plôšky.
 0.143: OPRAVA Pi 3B+: priamo s doskou na 100 Mbit (Pi 3B) hlásil `link up, 1000 Mbit` a nastavil MAC na 1000, hoci kábel bežal na 100 = nič neprešlo; 1000 sa teraz berie, len keď prijímače 1000BASE-T hlásia OK.
 0.142: Pi 3B+: LED na sieťovom konektore sa zapnú (RoboOS ich nikdy nezapínal); `net` ukáže, čo vidí PHY (linka, auto-negotiation, čo ponúka druhá strana, 1000 Mbit).
 0.141: OPRAVA: kým išla prevádzka cez WiFi, zapojený kábel sa nikdy nezistil (linka sa kontrolovala len pri čítaní rámcov z kábla) - preto kábel + WiFi (0.140) kábel nepoužil.
@@ -1309,6 +1310,9 @@ existuje (`run alarm`) - nespúšťaj oba, používajú rovnaké piny.
 alarm keypad gpio                        fóliová klávesnica 4x4 priamo na lištu (pozri tabuľku nižšie)
 alarm keypad gpio 13 19 26 21 20 7 18    iné piny: 4 piny riadkov, potom 3 (alebo 4) piny stĺpcov
 alarm keypad i2c 0x20                    klávesnica 4x4 na doske s PCF8574 (P0-P3 riadky, P4-P7 stĺpce; 'swap' = naopak)
+alarm keypad touch [scl sdo] [grid]      dotyková klávesnica 16 kláves s TTP229-BSF (modrá doska, plôšky 1-16): VCC 3,3 V, GND, SCL -> GPIO20
+                                         (pin 38), SDO -> GPIO21 (pin 40) alebo ľubovoľné dva voľné GPIO. NIE JE to I2C (i2c scan ju nevidí).
+                                         Plôšky 1-9, 10 = 0, 11 = *, 12 = #, 13-16 = A-D; 'grid' = 123A/456B/789C/*0#D. 16 kláves: prepojka P1-3.
 alarm rfid rc522                         čítačka RC522 13,56 MHz na SPI0: SDA/CS GPIO8, MISO 9, MOSI 10, SCK 11,
                                          3,3 V (NIE 5 V), RST na 3,3 V (alebo 'alarm rfid rc522 <gpio>')
 alarm rfid wiegand 20 21                 Wiegand čítačka / vonkajšia klávesnica (D0, D1): karty EM 125 kHz, 26 / 34 bitov;

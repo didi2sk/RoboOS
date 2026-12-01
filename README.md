@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.155**
+Current version: **0.156**
 
 ## Supported boards
 
@@ -552,6 +552,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.153: door access control (`lock`, page `/lock`): users with a code and / or a card open the lock relay, log of who came, exit button, door contact, Home Assistant lock; works with the alarm and its keypad terminals (one board or keypad board + controller).
 0.154: pins page (`/pins`, command `pins`): the whole 40-pin header with function, level, pull, who uses each pin (alarm, lock, keypad, doorbell ...), own labels, switching outputs / inputs, pins remembered in `/PINS.TXT`.
 0.155: hardware PWM outputs (`pwm`, slider on `/pins`, MQTT / Home Assistant dimmable light) on GPIO12 / 13 / 18 / 19 - the IoT shield's OUT3 can dim a LED strip; shares the PWM block with the jack sound.
+0.156: touch keypad TTP229-BSF (16 capacitive pads, 2-wire serial - not I2C): `alarm keypad touch [scl sdo]`, works for the alarm, door access and terminals; `alarm keypad test` shows the pads.
 0.143: FIX Pi 3B+: straight to a 100 Mbit board (Pi 3B) it said `link up, 1000 Mbit` and set its MAC to 1000 while the wire ran at 100 = nothing got through; 1000 is now taken only when the 1000BASE-T receivers report OK.
 0.142: Pi 3B+: the LEDs on the network jack are switched on (RoboOS never enabled them); `net` shows what the PHY sees (link, auto-negotiation, what the other side offers, 1000 Mbit).
 0.141: FIX: while WiFi carried the traffic, a cable plugged in was never noticed (the link was only checked while frames were read from the cable) - so cable + WiFi (0.140) did not use the cable.
@@ -1323,6 +1324,9 @@ exists (`run alarm`) - do not run both, they use the same pins.
 alarm keypad gpio                        4x4 membrane keypad straight on the header (see the table below)
 alarm keypad gpio 13 19 26 21 20 7 18    other pins: 4 row pins, then 3 (or 4) column pins
 alarm keypad i2c 0x20                    4x4 keypad on a PCF8574 board (P0-P3 rows, P4-P7 columns; 'swap' = reversed)
+alarm keypad touch [scl sdo] [grid]      16-key touch pad with a TTP229-BSF (blue board, pads 1-16): VCC 3.3 V, GND, SCL -> GPIO20 (pin 38),
+                                         SDO -> GPIO21 (pin 40) or any two free GPIOs. NOT I2C (i2c scan cannot see it). Pads 1-9, 10 = 0,
+                                         11 = *, 12 = #, 13-16 = A-D; 'grid' = 123A/456B/789C/*0#D. 16-key mode: jumper P1-3 closed.
 alarm rfid rc522                         RC522 13.56 MHz reader on SPI0: SDA/CS GPIO8, MISO 9, MOSI 10, SCK 11,
                                          3.3 V (NOT 5 V), RST to 3.3 V (or 'alarm rfid rc522 <gpio>')
 alarm rfid wiegand 20 21                 Wiegand reader / outdoor keypad (D0, D1): 125 kHz EM cards, 26 / 34 bit;
