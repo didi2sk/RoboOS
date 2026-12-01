@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.156**
+Current version: **0.157**
 
 ## Supported boards
 
@@ -553,6 +553,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.154: pins page (`/pins`, command `pins`): the whole 40-pin header with function, level, pull, who uses each pin (alarm, lock, keypad, doorbell ...), own labels, switching outputs / inputs, pins remembered in `/PINS.TXT`.
 0.155: hardware PWM outputs (`pwm`, slider on `/pins`, MQTT / Home Assistant dimmable light) on GPIO12 / 13 / 18 / 19 - the IoT shield's OUT3 can dim a LED strip; shares the PWM block with the jack sound.
 0.156: touch keypad TTP229-BSF (16 capacitive pads, 2-wire serial - not I2C): `alarm keypad touch [scl sdo]`, works for the alarm, door access and terminals; `alarm keypad test` shows the pads.
+0.157: the keypad / touch pad as the doorbell (`doorbell touch any|smart`): a visitor's touch rings the gong (photo, MQTT) while people who know the code just type it; `smart` does not ring for a code.
 0.143: FIX Pi 3B+: straight to a 100 Mbit board (Pi 3B) it said `link up, 1000 Mbit` and set its MAC to 1000 while the wire ran at 100 = nothing got through; 1000 is now taken only when the 1000BASE-T receivers report OK.
 0.142: Pi 3B+: the LEDs on the network jack are switched on (RoboOS never enabled them); `net` shows what the PHY sees (link, auto-negotiation, what the other side offers, 1000 Mbit).
 0.141: FIX: while WiFi carried the traffic, a cable plugged in was never noticed (the link was only checked while frames were read from the cable) - so cable + WiFi (0.140) did not use the cable.
@@ -727,6 +728,23 @@ switch off, delete), the log and all settings. API: `GET /api/lock`, `POST /api/
 `{"cmd":"learn","name":"robo"}` / `{"cmd":"set","key":"open","value":"5"}` (admin). Home Assistant (MQTT discovery): a
 lock entity (unlock = open), an event entity (granted / denied / button / forced / held, with the name) and the door
 contact. Settings in `/LOCK.TXT`, the log in `/LOCK.LOG` (last 100 lines).
+
+### The keypad as the doorbell - a hidden keypad (0.157)
+
+A touch pad (or any keypad) at the door can be the bell and a secret code keypad at once: put a bell sign on it - a
+visitor touches it and it rings (gong, photo, MQTT / Home Assistant as with the button), someone who knows the code
+types it and the door opens / the alarm disarms.
+
+```
+doorbell touch smart      a touch rings unless it is the start of a code: the bell waits 1.5 s for more keys;
+                          a code ended with # (or A B D) never rings. Tapping the same pad again does not delay it.
+doorbell touch any        every touch rings at once (also the first key of a code)
+doorbell touch off
+doorbell touch wait 1500  smart: the pause before the ring, ms       doorbell touch hold 5   at most one ring in 5 s
+```
+
+It works on the board the keypad is wired to (also a terminal with `alarm remote`); `doorbell on` (the button) is not
+needed. For a quiet keypad switch the key beep off with `alarm set sound off`.
 
 ### Pins: the whole 40-pin header on one page (0.154)
 

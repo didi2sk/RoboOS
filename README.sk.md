@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.156**
+Aktuálna verzia: **0.157**
 
 ## Podporované dosky
 
@@ -549,6 +549,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.154: stránka pinov (`/pins`, príkaz `pins`): celý 40-pinový konektor s funkciou, úrovňou, pullom, kto ktorý pin používa (alarm, zámok, klávesnica, zvonček ...), vlastné popisy, prepínanie výstupov / vstupov, piny zapamätané v `/PINS.TXT`.
 0.155: hardvérové PWM výstupy (`pwm`, posuvník na `/pins`, MQTT / stmievateľné svetlo v Home Assistant) na GPIO12 / 13 / 18 / 19 - OUT3 na IoT shielde vie stmievať LED pásik; PWM blok zdieľa so zvukom na jacku.
 0.156: dotyková klávesnica TTP229-BSF (16 kapacitných plôšok, dvojvodičová sériová linka - nie I2C): `alarm keypad touch [scl sdo]`, funguje pre alarm, prístupový systém aj terminály; `alarm keypad test` ukáže plôšky.
+0.157: klávesnica / dotyková plocha ako zvonček (`doorbell touch any|smart`): dotyk návštevy zazvoní (gong, fotka, MQTT), kto pozná kód, ho jednoducho zadá; `smart` pri zadávaní kódu nezvoní.
 0.143: OPRAVA Pi 3B+: priamo s doskou na 100 Mbit (Pi 3B) hlásil `link up, 1000 Mbit` a nastavil MAC na 1000, hoci kábel bežal na 100 = nič neprešlo; 1000 sa teraz berie, len keď prijímače 1000BASE-T hlásia OK.
 0.142: Pi 3B+: LED na sieťovom konektore sa zapnú (RoboOS ich nikdy nezapínal); `net` ukáže, čo vidí PHY (linka, auto-negotiation, čo ponúka druhá strana, 1000 Mbit).
 0.141: OPRAVA: kým išla prevádzka cez WiFi, zapojený kábel sa nikdy nezistil (linka sa kontrolovala len pri čítaní rámcov z kábla) - preto kábel + WiFi (0.140) kábel nepoužil.
@@ -718,6 +719,23 @@ naučiť kartu, vypnúť, zmazať), záznam a všetky nastavenia. API: `GET /api
 `{"cmd":"learn","name":"robo"}` / `{"cmd":"set","key":"open","value":"5"}` (admin). Home Assistant (MQTT discovery):
 entita zámku (odomknúť = otvoriť), entita udalostí (granted / denied / button / forced / held, s menom) a dverový
 kontakt. Nastavenia v `/LOCK.TXT`, záznam v `/LOCK.LOG` (posledných 100 riadkov).
+
+### Klávesnica ako zvonček - skrytá klávesnica (0.157)
+
+Dotyková plocha (alebo hocijaká klávesnica) pri dverách môže byť naraz zvonček aj tajná kódová klávesnica: nalep na
+ňu značku zvončeka - návšteva sa dotkne a zazvoní (gong, fotka, MQTT / Home Assistant ako pri tlačidle), kto pozná
+kód, ho zadá a dvere sa otvoria / alarm sa odkóduje.
+
+```
+doorbell touch smart      dotyk zazvoní, ak to nie je začiatok kódu: zvonček čaká 1,5 s na ďalšie klávesy;
+                          kód ukončený # (alebo A B D) nezvoní nikdy. Opakovaný dotyk tej istej plôšky ho neodďaľuje.
+doorbell touch any        každý dotyk zazvoní hneď (aj prvý kláves kódu)
+doorbell touch off
+doorbell touch wait 1500  smart: pauza pred zazvonením, ms       doorbell touch hold 5   najviac jedno zvonenie za 5 s
+```
+
+Funguje na doske, ku ktorej je klávesnica pripojená (aj na termináli s `alarm remote`); `doorbell on` (tlačidlo) na to
+netreba. Ak má byť klávesnica tichá, pípanie kláves vypni cez `alarm set sound off`.
 
 ### Piny: celý 40-pinový konektor na jednej stránke (0.154)
 

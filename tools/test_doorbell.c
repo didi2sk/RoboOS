@@ -65,6 +65,30 @@ int main(void)
     check("near but radar quiet: no photo", photos == 2);
     wired = 0; radar_level = 0; run_s(2);
     check("no echo counted", echo_missing > 0);
+    /* 0.157: the keypad / touch pad as the bell */
+    { char *o1[] = { "doorbell", "radar", "off" }, *o2[] = { "doorbell", "distance", "off" }; quiet = 1; doorbell_cmd(3, o1); doorbell_cmd(3, o2); quiet = 0; }
+    int r0 = rings;
+    doorbell_touch('5'); run_s(3);
+    check("touch off: a touch does not ring", rings == r0);
+    char *t1[] = { "doorbell", "touch", "smart" }; quiet = 1; doorbell_cmd(3, t1); quiet = 0;
+    doorbell_touch('5'); run_s(1.0);
+    check("smart: not yet after 1 s", rings == r0);
+    run_s(1.0);
+    check("smart: a lone touch rings after the pause", rings == r0 + 1);
+    run_s(10);
+    doorbell_touch('5'); run_s(0.4); doorbell_touch('5'); run_s(0.4); doorbell_touch('5'); run_s(1.0);
+    check("smart: the same pad tapped 3 times = one ring, not put off", rings == r0 + 2);
+    run_s(10);
+    doorbell_touch('1'); run_s(0.7); doorbell_touch('2'); run_s(0.7); doorbell_touch('3'); run_s(0.7); doorbell_touch('4'); run_s(0.7); doorbell_touch('#'); run_s(5);
+    check("smart: a code ended with # never rings", rings == r0 + 2);
+    doorbell_touch('7'); run_s(2.5); doorbell_touch('7'); run_s(2.5);
+    check("smart: second ring inside the hold time is dropped", rings == r0 + 3);
+    run_s(10);
+    char *t2[] = { "doorbell", "touch", "any" }; quiet = 1; doorbell_cmd(3, t2); quiet = 0;
+    doorbell_touch('1'); run_s(0.1);
+    check("any: rings at once", rings == r0 + 4);
+    doorbell_touch('2'); run_s(0.5); doorbell_touch('3'); run_s(0.5); doorbell_touch('#'); run_s(1);
+    check("any: the rest of the code inside the hold time is quiet", rings == r0 + 4);
     printf(errors ? "FAILED (%d)\n" : "all OK\n", errors);
     return errors != 0;
 }
