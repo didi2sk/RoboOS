@@ -186,6 +186,7 @@ static int raw_trygetc(void)
     camera_poll();                              /* camera pictures for the web page (0.104) */
     doorbell_poll();
     alarm_poll();                               /* burglar alarm (0.120) */
+    pins_poll();                                /* 0.154: writes /PINS.TXT after web changes */
     lock_poll();                                /* door access (0.153): relay, exit button, door contact */
     modem_poll();
     intercom_poll();                            /* door intercom (0.148): I2S on / off */                               /* GSM/LTE modem (0.144) */

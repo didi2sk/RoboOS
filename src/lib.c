@@ -136,8 +136,12 @@ int gpio_get(int pin)
     return (mmio_read(GPLEV0 + (pin / 32) * 4) >> (pin % 32)) & 1;
 }
 
+static signed char pull_last[54];             /* 0.154: 0 = never set here, else mode + 1 (the SoC cannot read pulls back) */
+int gpio_pull_last(int pin) { return pin >= 0 && pin < 54 ? pull_last[pin] - 1 : -1; }
+
 void gpio_pull(int pin, int mode)
 {
+    if (pin >= 0 && pin < 54) pull_last[pin] = (signed char)((mode & 3) + 1);
     u64 clk = GPPUDCLK0 + (pin / 32) * 4;
     mmio_write(GPPUD, mode & 3);
     delay_cycles(150);

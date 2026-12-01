@@ -407,3 +407,15 @@ void doorbell_cmd(int argc, char **argv)
     }
     if (changed) kprintf("(saved in /DOORBELL.TXT)\n");
 }
+
+/* 0.154 (pins page) */
+const char *doorbell_pin_use(int p)
+{
+    if (!loaded || p <= 0) return 0;
+    if (on && p == pin) return "doorbell button";
+    if (p == radar_pin) return "doorbell radar / PIR";
+    if (dist_trig && p == dist_trig) return "HC-SR04 trigger";
+    if (dist_trig && p == dist_echo) return "HC-SR04 echo";
+    if (p == led_pin) return "doorbell LED";
+    return 0;
+}

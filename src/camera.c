@@ -1969,3 +1969,6 @@ void camera_cmd(int argc, char **argv)
             "       cam test on|off     a made-up test picture instead of the camera (tests the web page)\n"
             "       cam off             camera power off\n");
 }
+
+/* 0.154 (pins page) */
+const char *camera_pin_use(int p) { return cfg_loaded && ir_pin > 0 && ir_mode && p == ir_pin ? "camera IR light" : 0; }

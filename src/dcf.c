@@ -496,3 +496,10 @@ void dcf_cmd(int argc, char **argv)
     status();
 }
 #endif
+
+/* 0.154 (pins page) */
+const char *dcf_pin_use(int p)
+{
+    if (p < 0) return 0;
+    return p == pin ? "DCF77 time signal" : p == pon ? "DCF77 module power (PON)" : 0;
+}

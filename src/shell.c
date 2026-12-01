@@ -722,6 +722,7 @@ static const struct cmd cmds[] = {
     { "uptime", "",                     "time since boot",                 cmd_uptime },
     { "echo",   "<text>",               "print text",                      cmd_echo   },
     { "led",    "on|off|blink [n]",     "control the green ACT LED",       cmd_led    },
+    { "pins",   "[label|keep|forget <gpio>]", "the 40-pin header: function, level, who uses each pin; web page /pins", pins_cmd },
     { "gpio",   "[pin op]",             "pin states / in out hi lo toggle read", cmd_gpio },
     { "mem",    "<addr> [length]",      "memory hexdump",                  cmd_mem    },
     { "usb",    "[reset|test|debug]",   "USB devices, keyboard test",      cmd_usb    },

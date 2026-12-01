@@ -1858,3 +1858,24 @@ void alarm_cmd(int argc, char **argv)
     }
     show();
 }
+
+/* 0.154 (pins page): what the alarm does with GPIO p; 0 = nothing */
+int alarm_pin_use(int p, char *b, int max)
+{
+    static const char *const tn[4] = { "instant", "delay", "interior", "24h" };
+    if (!on || p < 0 || max < 48) return 0;
+    const char *s = p == siren_pin ? "alarm siren" : p == armed_pin ? "alarm LED" : 0;
+    int n = 0;
+    if (s) { while (*s) b[n++] = *s++; b[n] = 0; return 1; }
+    for (int i = 0; i < nz; i++) if (zones[i].pin == p) {
+        const struct zone *z = &zones[i];
+        for (s = "alarm zone "; *s; s++) b[n++] = *s;
+        for (int k = 0; k < 23 && z->name[k] && n < max - 20; k++) { char c = z->name[k]; b[n++] = (c < 32 || c > 126 || c == '"' || c == '\\') ? '?' : c; }
+        b[n++] = ' '; b[n++] = '(';
+        for (s = tn[z->type & 3]; *s; s++) b[n++] = *s;
+        for (s = z->nc ? ", nc)" : ", no)"; *s; s++) b[n++] = *s;
+        b[n] = 0;
+        return 1;
+    }
+    return 0;
+}

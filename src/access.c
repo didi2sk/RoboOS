@@ -571,3 +571,15 @@ void access_info(void)
                        kn_a, kn_b, kn_push, kn_ok, kn_back, kn_rev ? " (reversed)" : "", kn_digit, keys_read);
     if (!kp_type && !rf_type && !kn_on) kprintf("  no keypad / card reader ('alarm keypad ...', 'alarm rfid ...')\n");
 }
+
+/* 0.154 (pins page) */
+const char *access_pin_use(int p)
+{
+    if (p < 0) return 0;
+    if (kp_type == 1) { for (int i = 0; i < 4; i++) if (kr[i] == p) return "keypad row"; for (int i = 0; i < nkc; i++) if (kc[i] == p) return "keypad column"; }
+    if (rf_type == 1) { if (p == rf_rst) return "RC522 card reader reset"; if (p >= 8 && p <= 11) return "RC522 card reader (SPI)"; }
+    if (rf_type == 2) { if (p == wd0) return "Wiegand reader D0"; if (p == wd1) return "Wiegand reader D1"; }
+    if (kn_on) { if (p == kn_a) return "knob A"; if (p == kn_b) return "knob B"; if (p == kn_push) return "knob push";
+                 if (p == kn_ok) return "knob CONFIRM"; if (p == kn_back) return "knob BACK"; }
+    return 0;
+}

@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.153**
+Current version: **0.154**
 
 ## Supported boards
 
@@ -550,6 +550,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.151: simulated doorbell press from the network (`POST /api/doorbell`, MQTT `<base>/set/doorbell`, Home Assistant button "Ring (test)"); FIX camera: with `cam flicker 50|60` strong sunlight was overexposed (the exposure never went below 10 ms) - now it goes shorter once the gain is already at 1x.
 0.152: web terminal: the board's shell in the browser (page `/term`, `GET|POST /api/term`, admin) - the same console as HDMI/UART, with colours, history and the full-screen editor.
 0.153: door access control (`lock`, page `/lock`): users with a code and / or a card open the lock relay, log of who came, exit button, door contact, Home Assistant lock; works with the alarm and its keypad terminals (one board or keypad board + controller).
+0.154: pins page (`/pins`, command `pins`): the whole 40-pin header with function, level, pull, who uses each pin (alarm, lock, keypad, doorbell ...), own labels, switching outputs / inputs, pins remembered in `/PINS.TXT`.
 0.143: FIX Pi 3B+: straight to a 100 Mbit board (Pi 3B) it said `link up, 1000 Mbit` and set its MAC to 1000 while the wire ran at 100 = nothing got through; 1000 is now taken only when the 1000BASE-T receivers report OK.
 0.142: Pi 3B+: the LEDs on the network jack are switched on (RoboOS never enabled them); `net` shows what the PHY sees (link, auto-negotiation, what the other side offers, 1000 Mbit).
 0.141: FIX: while WiFi carried the traffic, a cable plugged in was never noticed (the link was only checked while frames were read from the cable) - so cable + WiFi (0.140) did not use the cable.
@@ -724,6 +725,28 @@ switch off, delete), the log and all settings. API: `GET /api/lock`, `POST /api/
 `{"cmd":"learn","name":"robo"}` / `{"cmd":"set","key":"open","value":"5"}` (admin). Home Assistant (MQTT discovery): a
 lock entity (unlock = open), an event entity (granted / denied / button / forced / held, with the name) and the door
 contact. Settings in `/LOCK.TXT`, the log in `/LOCK.LOG` (last 100 lines).
+
+### Pins: the whole 40-pin header on one page (0.154)
+
+Web page **/pins** (card "Pins" on the home page) and the shell command `pins`: every pin of the header with its GPIO
+number, what it is now (input / output / other function), its level, the pull, and **who uses it** - alarm zone (with
+its name and type), siren, alarm LED, keypad, card reader, knob, door lock relay, exit button, door contact, doorbell
+button / radar / HC-SR04 / LED, OLED HAT, I2C, serial console or modem, sound / I2S / intercom, DCF77, camera IR light.
+
+On the page: click a pin to make it an input or an output, set the level, the pull-up / pull-down, and give it your
+own label ("Garden light"). Outputs have a quick on / off switch. "Set it like this after every boot" remembers the
+pin in `/PINS.TXT`. A pin that RoboOS itself uses asks before it is changed (handy for testing a relay or the siren).
+"Board on the header" shows what the IoT shield (THT / SMD) or the OLED HAT has on each pin. The page refreshes every
+second, so inputs can be watched live.
+
+```
+pins                      the header as a table       pins label 12 Garden light
+pins keep 12              set GPIO12 like now after every boot      pins forget 12
+```
+
+`/PINS.TXT`: `<gpio> <in|out|-> <up|down|none or 0|1> <label>`, e.g. `12 out 1 Garden light`, `16 in up Window`.
+API: `GET /api/pins`, `POST /api/pins {"pin":12,"mode":"out","value":1,"pull":"none","label":"Garden light","keep":true}`
+(any of the keys; `"value":"toggle"`; `"force":true` for a pin in use, else 409).
 
 ### Users: a login for the web page and the API (optional)
 

@@ -424,3 +424,12 @@ static int play(const char *s, int (*idle)(void), int *err, int dry)
     }
     return 0;
 }
+
+/* 0.154 (pins page); no card access here (core 1 asks) */
+const char *sound_pin_use(int p)
+{
+    if (intercom_enabled()) return p == 18 ? "intercom I2S clock" : p == 19 ? "intercom I2S frame" : p == 20 ? "intercom microphone" : p == 21 ? "intercom speaker" : 0;
+    if (out_gpio == OUT_I2S) return p == 18 ? "I2S sound clock" : p == 19 ? "I2S sound frame" : p == 21 ? "I2S sound data" : 0;
+    if (out_gpio == OUT_GPIO) return p == 18 || (p == 19 && !access_uses_pin(19) && !display_hat()) ? "sound output (PWM)" : 0;
+    return 0;
+}
