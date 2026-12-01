@@ -265,6 +265,34 @@ static void ha_camera(void)
  * (alarm / entry, with the photo name) and one binary_sensor per zone (door / window / motion / tamper) */
 static int ha_al;                                         /* 0 idle, 1.. the next discovery message */
 static void ha_alarm(void) { ha_al = 1; }
+
+/* 0.153: the door lock - a lock entity (UNLOCK = open for a few seconds), an event entity (granted / denied /
+ * button / forced / held, with who) and the door contact */
+static void ha_lock(void)
+{
+    char t[128], node[40];
+    int n = 0;
+    for (const char *s = net_name(); *s && n < 39; s++) node[n++] = (*s == '-' || *s == '.') ? '_' : *s;
+    node[n] = 0;
+    static const char *const comp[3] = { "lock", "event", "binary_sensor" };
+    for (int k = 0; k < 3; k++) {
+        int want = k < 2 ? lock_enabled() : lock_enabled() && lock_has_sensor();
+        jn = 0;
+        ja("homeassistant/"); ja(comp[k]); ja("/"); ja(node); ja(k == 0 ? "/lock" : k == 1 ? "/lock_event" : "/lock_door"); ja("/config");
+        memcpy(t, js, (size_t)jn + 1);
+        jn = 0;
+        if (want) {
+            if (k == 0) { ja("{\"name\":\"Door lock\",\"state_topic\":\""); ja(base); ja("/lock\",\"command_topic\":\""); ja(base);
+                          ja("/set/lock\",\"payload_unlock\":\"UNLOCK\",\"payload_lock\":\"LOCK\",\"unique_id\":\""); ja(node); ja("_lock\""); }
+            if (k == 1) { ja("{\"name\":\"Door access\",\"state_topic\":\""); ja(base);
+                          ja("/lock/event\",\"event_types\":[\"granted\",\"denied\",\"button\",\"forced\",\"held\"],\"icon\":\"mdi:door\",\"unique_id\":\""); ja(node); ja("_lock_event\""); }
+            if (k == 2) { ja("{\"name\":\"Door\",\"state_topic\":\""); ja(base); ja("/lock/door\",\"device_class\":\"door\",\"unique_id\":\""); ja(node); ja("_lock_door\""); }
+            ha_dev(node);
+        }
+        publish_raw(t, js, jn, 1);
+    }
+    lock_mqtt_resend();
+}
 static void ha_alarm_step(void)
 {
     char t[128], node[40], nm[24];
@@ -321,6 +349,7 @@ static void ha_discovery(void)
     int h = sensors_have();
     ha_camera();
     ha_alarm();
+    ha_lock();
     alarm_mqtt_resend();
     ha_one("cpu", "CPU temperature", "\\u00b0C", "temperature");
     if (h & 1) ha_one("temp", "Temperature", "\\u00b0C", "temperature");
@@ -368,6 +397,7 @@ static void incoming(const char *t, int tl, const char *p, int pl)
     if (!strcmp(sub, "set/publish")) { publish_state(); return; }
     if (!strcmp(sub, "set/camera")) { camera_mqtt_request(); return; }
     if (!strcmp(sub, "set/doorbell")) { doorbell_ring_request(); return; }        /* 0.151: simulated press */
+    if (!strcmp(sub, "set/lock")) { if ((pl >= 6 && !memcmp_n(p, "UNLOCK", 6)) || (pl >= 4 && !memcmp_n(p, "OPEN", 4))) lock_open_request("Home Assistant / MQTT"); return; }   /* 0.153 */
     if (!strcmp(sub, "set/alarm")) { alarm_mqtt_cmd(p, pl); return; }             /* Home Assistant alarm panel */            /* core 0 takes the photo */
     if (!strcmp(sub, "set/radio")) { radio_net(p, pl); return; }                  /* 104.4 / up / down / off / vol 8 */
     if (!strcmp(sub, "set/display")) { display_net(-1, p, pl); return; }        /* the whole screen, \n = next row */
@@ -551,14 +581,15 @@ void mqtt_poll(int have_ip)
     case M_UP:
         if (now - last_rx > (KEEPALIVE + KEEPALIVE / 2) * 1000000ULL) { drop("broker silent (keep-alive)", 1); return; }
         if (big_on) { big_pump(); return; }               /* the photo first */
-        if (rediscover) { rediscover = 0; if (discovery) { ha_camera(); ha_alarm(); } alarm_mqtt_resend(); }
+        if (rediscover) { rediscover = 0; if (discovery) { ha_camera(); ha_alarm(); ha_lock(); } alarm_mqtt_resend(); lock_mqtt_resend(); }
         if (now - last_tx > (KEEPALIVE / 2) * 1000000ULL) { txn = 5; send_packet(0xC0); }   /* PINGREQ */
         if (interval > 0 && now >= next_state) { publish_state(); next_state = now + (u64)interval * 1000000; }
         { struct ble_th b; if (bt_ble_next(&b)) ble_publish(&b); }   /* Bluetooth thermometers, one per poll */
         if (pcb && tcp_sndbuf(pcb) > 1500) {                            /* the alarm: discovery, state, zones, events */
             if (ha_al) ha_alarm_step();
             else { static char ap[600]; char as[32]; int rt = 0;
-                   if (alarm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt); }
+                   if (alarm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
+                   else if (lock_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt); }
         }
         return;
     }

@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.152**
+Current version: **0.153**
 
 ## Supported boards
 
@@ -549,6 +549,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.150: MJPEG camera stream `/api/camera.mjpg` (Frigate, VLC, Home Assistant, ffmpeg).
 0.151: simulated doorbell press from the network (`POST /api/doorbell`, MQTT `<base>/set/doorbell`, Home Assistant button "Ring (test)"); FIX camera: with `cam flicker 50|60` strong sunlight was overexposed (the exposure never went below 10 ms) - now it goes shorter once the gain is already at 1x.
 0.152: web terminal: the board's shell in the browser (page `/term`, `GET|POST /api/term`, admin) - the same console as HDMI/UART, with colours, history and the full-screen editor.
+0.153: door access control (`lock`, page `/lock`): users with a code and / or a card open the lock relay, log of who came, exit button, door contact, Home Assistant lock; works with the alarm and its keypad terminals (one board or keypad board + controller).
 0.143: FIX Pi 3B+: straight to a 100 Mbit board (Pi 3B) it said `link up, 1000 Mbit` and set its MAC to 1000 while the wire ran at 100 = nothing got through; 1000 is now taken only when the 1000BASE-T receivers report OK.
 0.142: Pi 3B+: the LEDs on the network jack are switched on (RoboOS never enabled them); `net` shows what the PHY sees (link, auto-negotiation, what the other side offers, 1000 Mbit).
 0.141: FIX: while WiFi carried the traffic, a cable plugged in was never noticed (the link was only checked while frames were read from the cable) - so cable + WiFi (0.140) did not use the cable.
@@ -686,6 +687,43 @@ board's whole screen into the window, A- / A+ change the font. Needs the API tok
 everything), like the other pages; with HTTPS on only over https. API: `GET /api/term?from=N` (first line
 `next cols rows`, then the console bytes with escape sequences; the board keeps the last 32 KB), `POST /api/term`
 (body = keys, e.g. `ls\r`).
+
+### Door access: users, codes, cards, lock relay (0.153)
+
+Opens a door for known people and writes down who came. It uses the alarm's readers (keypad, RC522 / Wiegand card
+reader, knob - `alarm keypad ...`, `alarm rfid ...`) and a relay for the lock; the alarm and the doorbell can run on
+the same board at the same time.
+
+```
+lock on                                   door access on (this board decides and has the relay)
+lock user add robo code 4321 alarm        a user with a code; "alarm" = may also disarm the alarm
+lock user add eva card 04a1b2c3           a user with a card (or: lock user learn eva, then show the card)
+lock user set eva off | lock user del eva
+lock open                                 open now        | lock log [all]   who came and when
+lock relay 25 | lock active high|low | lock type strike|magnet | lock open 5
+lock button <gpio>|off                    exit button (to GND)
+lock sensor <gpio>|off, sensor_type nc|no, held 30     door contact: door open / forced open / left open
+```
+
+At the keypad: **the code, then #**. A card: hold it to the reader. A door user's code or card opens the door (the
+relay switches for `open` seconds); with the right `alarm` it also disarms an armed alarm. Anything else goes to the
+alarm as before (its own code arms / disarms). 5 wrong tries block the readers for 60 s. `type magnet` = the relay is
+powered all the time and released to open (magnetic locks), `strike` = powered only while open (door strikes).
+
+Default relay: **GPIO25** = relay K2 of the THT shield (OUT2 of the SMD shield); K1 / GPIO24 stays the siren.
+
+**One board or two**: everything can sit on one board. Or a board at the door is only a keypad / card reader (and
+doorbell): `alarm remote <controller name>` on it sends every code and card to the controller inside, which decides.
+`lock where local` (default) = the controller switches its own relay, the lock wire never leaves the house;
+`lock where terminal` = the terminal that asked switches its relay (`lock on` + `lock relay` on the terminal too),
+`both` = both. The messages are signed and encrypted with the API token like the alarm's.
+
+Web page **/lock** (card "Door access" on the home page): state, Open button, users (add, change, learn a card,
+switch off, delete), the log and all settings. API: `GET /api/lock`, `POST /api/lock`
+`{"cmd":"open"}` / `{"cmd":"user","name":"robo","code":"4321","card":"04a1b2c3","alarm":true}` / `{"cmd":"del","name":"robo"}` /
+`{"cmd":"learn","name":"robo"}` / `{"cmd":"set","key":"open","value":"5"}` (admin). Home Assistant (MQTT discovery): a
+lock entity (unlock = open), an event entity (granted / denied / button / forced / held, with the name) and the door
+contact. Settings in `/LOCK.TXT`, the log in `/LOCK.LOG` (last 100 lines).
 
 ### Users: a login for the web page and the API (optional)
 

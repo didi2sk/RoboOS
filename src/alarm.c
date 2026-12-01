@@ -298,6 +298,15 @@ static void conflicts(void)
                     i ? "LED" : "siren", out[i], i ? "armed_pin" : "siren_pin");
             con_color(COL_DEFAULT);
         }
+    for (int p = 0; p < 28; p++) {                        /* 0.153: the lock's relay / button / door contact */
+        if (!lock_uses_pin(p)) continue;
+        const char *w = access_uses_pin(p) ? "the keypad / card reader" : p == siren_pin ? "the siren" : p == armed_pin ? "the alarm LED" : p == doorbell_pin() ? "the doorbell button" : 0;
+        for (int i = 0; i < nz && !w; i++) if (zones[i].pin == p) w = "an alarm zone";
+        if (!w) continue;
+        con_color(COL_YELLOW);
+        kprintf("  !! GPIO%d is used by the door lock AND by %s - change one of them ('lock', 'alarm set', 'doorbell')\n", p, w);
+        con_color(COL_DEFAULT);
+    }
     int db = doorbell_pin();
     if (db >= 0 && access_uses_pin(db)) {
         con_color(COL_YELLOW);
@@ -537,6 +546,7 @@ int alarm_sms_cmd(const char *text, const char *from, char *reply, int max)
 /* ---------------- keypad + cards (0.121, core 0) ---------------- */
 
 static int key_remote;                                    /* key_in from a terminal: no beep on the master */
+static const char *key_src = "";                          /* 0.153: the terminal's name ("" = this board's keypad) */
 static char kbuf[16];                                     /* the code being typed */
 static int klen;
 static u64 kat, kmsg_until, learn_until;
@@ -572,6 +582,19 @@ static void key_in(char k, const char *who)
     if (k == '*' || k == 'C') { klen = 0; kmsg_set("cleared"); kprintf("\n[KEYPAD] cleared\n"); return; }
     if (!klen) { kmsg_set(k == '#' ? "type the code, then #" : "type the code first"); kprintf("\n[KEYPAD] %s\n", kmsg); return; }
     kbuf[klen] = 0;
+    if (k == '#' && lock_is_on()) {                       /* 0.153: a door user's code opens the door (lock.c) */
+        int dis = 0; char lw[24] = "";
+        int lr = lock_code(kbuf, key_src, msg, sizeof(msg), &dis, lw, sizeof(lw));
+        if (lr == 0 && !on) { lock_unknown("wrong code", key_src); scopy(msg, "wrong code", sizeof(msg)); lr = -1; }
+        if (lr) {
+            for (int i = 0; i < 16; i++) kbuf[i] = 0;
+            klen = 0;
+            if (lr == 1 && dis && on && state != DISARMED) { char m2[80]; act_user = 2; act(2, 0, card_ok, lw, m2, sizeof(m2)); act_user = 1; }
+            kprintf("\n");
+            kmsg_set(msg);
+            return;
+        }
+    }
     if (k == '#') r = act(state == DISARMED ? 1 : 2, 0, kbuf, who, msg, sizeof(msg));
     else if (k == 'A') r = act(1, 0, kbuf, who, msg, sizeof(msg));
     else if (k == 'B') r = act(1, 1, kbuf, who, msg, sizeof(msg));
@@ -589,6 +612,16 @@ static void card_in(const char *uid0, const char *src)
     uid[ul] = 0;
     int k = -1;
     for (int i = 0; i < ncards; i++) if (!strcmp(cards[i].uid, uid)) k = i;
+    if (lock_is_on()) {                                   /* 0.153: a door user's card opens the door (lock.c) */
+        int dis = 0; char lw[24] = "";
+        int lr = lock_card(uid, src, msg, sizeof(msg), &dis, lw, sizeof(lw));
+        if (lr == 0 && !on) { { char uw[40] = "unknown card "; scopy(uw + 13, uid, (int)sizeof(uw) - 13); lock_unknown(uw, src); } scopy(msg, "unknown card", sizeof(msg)); lr = -1; }
+        if (lr) {
+            if (lr == 1 && dis && on && state != DISARMED) { char m2[80]; act_user = 2; act(2, 0, card_ok, lw, m2, sizeof(m2)); act_user = 1; }
+            kmsg_set(msg);
+            return;
+        }
+    }
     if (learn_until && timer_us() < learn_until) {
         learn_until = 0;
         if (k >= 0) { kmsg_set("card already known"); kprintf("\n[ALARM] card %s is already known (%s)\n", uid, cards[k].name); return; }
@@ -634,7 +667,7 @@ static void readers(void)
     if (cfg_dirty) { cfg_dirty = 0; if (save_cfg()) kprintf("[ALARM] /ALARM.TXT not saved (no SD card?)\n"); }
 }
 
-int alarm_is_on(void) { return on || remote[0]; }
+int alarm_is_on(void) { return on || remote[0] || lock_is_on(); }
 const char *alarm_state_text(void)                        /* 0.128: the home page */
 {
     if (!on) return "off";
@@ -658,8 +691,20 @@ static int local_display(char l[4][40], int cols)
 {
     u64 t = timer_us();
     for (int i = 0; i < 4; i++) l[i][0] = 0;
-    if (!on) { scopy(l[0], "alarm off", 40); return 1; }
     char b[48];
+    if (!on) {
+        if (!lock_is_on()) { scopy(l[0], "alarm off", 40); return 1; }
+        int kd0;                                          /* 0.153: door access only */
+        scopy(l[0], "DOOR", cols + 1);
+        if (klen && t - kat < 10000000) { scopy(b, "Code: ", sizeof(b)); int n = 6; for (int i = 0; i < klen && n < 36; i++) b[n++] = '*'; b[n] = 0; }
+        else if (access_knob(&kd0)) { scopy(b, "Code: [ ]", sizeof(b)); b[7] = (char)('0' + kd0); }
+        else if (kmsg_until > t) scopy(b, kmsg, sizeof(b));
+        else if (!lock_display(b, sizeof(b))) scopy(b, "code + # or a card", sizeof(b));
+        scopy(l[1], b, cols + 1);
+        u64 now0 = clock_now();
+        if (now0) { char tb[32]; clock_format(tb, now0, 0); scopy(l[2], tb + 11, cols + 1); tb[10] = 0; scopy(l[3], tb, cols + 1); return 4; }
+        return 2;
+    }
     int left = (state == EXIT_TIME ? exit_s : entry_s) - (int)((t - state_t) / 1000000);
     if (left < 0) left = 0;
     if (state == EXIT_TIME || state == ENTRY_TIME) {
@@ -673,6 +718,7 @@ static int local_display(char l[4][40], int cols)
                                       if (access_knob(&kd)) { b[n++] = '['; b[n++] = (char)('0' + kd); b[n++] = ']'; b[n] = 0; } }
     else if (access_knob(&kd)) { scopy(b, "Code: [ ]", sizeof(b)); b[7] = (char)('0' + kd); }
     else if (kmsg_until > t) scopy(b, kmsg, sizeof(b));
+    else if (state != ALARM && lock_display(b, sizeof(b))) ;
     else if ((state == ALARM || state == ENTRY_TIME) && cause_name[0]) scopy(b, cause_name, sizeof(b));
     else if (learn_until > t) scopy(b, "show the new card", sizeof(b));
     else {
@@ -800,7 +846,7 @@ static int alm_open(const char *from, const char *text, char *out, int omax)
     crypt(k, sh, d, n);
     /* replay check per sender AND per stream (state lines vs keys / hellos): queued keys may still be on their way
      * while a newer state line goes out - and in a one-board test both streams come from the same name */
-    int stream = d[0] == 'S';
+    int stream = d[0] == 'S' || d[0] == 'O';              /* controller -> terminal */
     int pi = -1, fr = -1;
     for (int i = 0; i < 8; i++) { if (peers[i].name[0] && peers[i].stream == stream && name_same(peers[i].name, from)) pi = i; if (!peers[i].name[0] && fr < 0) fr = i; }
     if (pi >= 0) { if (seq <= peers[pi].seq) { bad_msgs++; return -1; } }
@@ -823,7 +869,7 @@ void alarm_net_in(const char *from, const char *wire, int wlen)
 {
     char tb[100];
     (void)wlen;
-    if (!on && !remote[0]) return;
+    if (!on && !remote[0] && !lock_is_on()) return;
     if (alm_open(from, wire, tb, sizeof(tb))) return;
     const char *text = tb;
     int len = (int)strlen(tb);
@@ -842,12 +888,29 @@ void alarm_net_in(const char *from, const char *wire, int wlen)
         display_poke();
         return;
     }
+    if (len >= 6 && text[4] == 'O') {                     /* 0.153: the controller opened the door: "O <secs> <relay>" */
+        if (!remote[0] || !name_same(from, remote)) return;
+        int secs = 0; const char *p = text + 6;
+        while (*p >= '0' && *p <= '9') secs = secs * 10 + (*p++ - '0');
+        while (*p == ' ') p++;
+        lock_remote_open(secs, *p == '1');
+        return;
+    }
     if (text[4] != 'K' && text[4] != 'C' && text[4] != 'H' && text[4] != 'E') return;
     int h = rqh;
     if ((h + 1) % 8 == rqt) return;
     scopy(rq[h].from, from, sizeof(rq[h].from));
     scopy(rq[h].text, text, sizeof(rq[h].text));
     __atomic_store_n(&rqh, (h + 1) % 8, __ATOMIC_RELEASE);
+}
+
+/* 0.153 (lock.c, core 0): tell a terminal that the door is open - it beeps and, with relay, switches its own relay */
+void alarm_term_open(const char *term, int secs, int relay)
+{
+    char m[16] = "O "; int n = 2;
+    if (secs >= 10) m[n++] = (char)('0' + secs / 10 % 10);
+    m[n++] = (char)('0' + secs % 10); m[n++] = ' '; m[n++] = relay ? '1' : '0'; m[n] = 0;
+    alm_send(term, m, 0);
 }
 
 /* master, core 0: keys / cards / hellos from the terminals, then the display lines back to them */
@@ -872,6 +935,7 @@ static void master_net(void)
         }
         terms[k].seen = t; terms[k].fails = 0;
         char who[48] = "keypad "; scopy(who + 7, from, (int)sizeof(who) - 7);
+        key_src = from;
         if (text[4] == 'K' && text[6]) { key_remote = 1; key_in(text[6], who); key_remote = 0; }
         else if (text[4] == 'E' && text[6]) {             /* 0.139: a whole entry from a terminal: code + # / A / B / D */
             klen = 0; kbuf[0] = 0;
@@ -880,6 +944,7 @@ static void master_net(void)
             key_remote = 0;
         }
         else if (text[4] == 'C' && text[6]) card_in(text + 6, from);
+        key_src = "";
         terms[k].last[0] = 0;                             /* answer at once */
         got = 1;
     }
@@ -1238,9 +1303,17 @@ void alarm_poll(void)
     if (remote[0] && timer_us() >= term_at) {             /* 0.134: this board is a terminal (its readers go to the master) */
         busy = 1; term_at = timer_us() + 10000; terminal_poll(); busy = 0;
     }
-    if (!on) return;
     static u64 next;
     u64 t = timer_us();
+    if (!on) {                                            /* 0.153: door access without the alarm: readers + terminals */
+        if (!lock_is_on() || remote[0] || t < next) return;
+        next = t + 5000;
+        busy = 1;
+        if (access_active()) readers();
+        master_net();
+        busy = 0;
+        return;
+    }
     if (t < next) return;
     next = t + 5000;
     busy = 1;
@@ -1287,7 +1360,7 @@ void alarm_boot(void)
 {
     load();
     log_load();
-    if (!on) { if (remote[0]) { access_setup(); kprintf("alarm: keypad terminal of %s\n", remote); } return; }
+    if (!on) { if (remote[0]) { access_setup(); kprintf("alarm: keypad terminal of %s\n", remote); } else if (lock_is_on()) access_setup(); return; }
     setup_pins();
     sound_volume(volume);
     struct fat_file f;

@@ -343,7 +343,28 @@ void access_info(void);
 int  access_uses_pin(int p);                  /* 0.131 */
 int  access_knob(int *digit);                 /* 0.145: 1 = the knob was used lately, digit = the one it points at */
 int  display_hat(void);                       /* 0.136 */
-void alarm_net_in(const char *from, const char *text, int len);   /* 0.134: net.c, core 1: "ALM ..." messages */
+void alarm_net_in(const char *from, const char *text, int len);
+void alarm_term_open(const char *term, int secs, int relay);   /* 0.153: controller -> terminal: the door is open */
+/* lock.c - door access control (0.153): users with a code / card, relay, log */
+void lock_boot(void);
+void lock_poll(void);                          /* core 0, con_trygetc */
+void lock_cmd(int argc, char **argv);
+int  lock_is_on(void);
+int  lock_uses_pin(int p);
+int  lock_code(const char *code, const char *src, char *msg, int mmax, int *disarm, char *who, int wmax);
+int  lock_card(const char *uid, const char *src, char *msg, int mmax, int *disarm, char *who, int wmax);
+void lock_unknown(const char *what, const char *src);
+void lock_open_request(const char *who);       /* any core */
+void lock_remote_open(int secs, int with_relay);   /* a terminal: the controller's "O" message */
+int  lock_display(char *b, int max);
+int  lock_web_json(char *b, int max, int admin);
+int  lock_web_cmd(const char *cmd, const char *name, const char *code, const char *card, const char *key, const char *val,
+                  int alarm, int off, const char *who, char *msg, int mmax);
+int  lock_enabled(void);                       /* on + MQTT on */
+int  lock_has_sensor(void);
+void lock_mqtt_resend(void);
+int  lock_mqtt_next(char *sub, int smax, char *pl, int pmax, int *retain);
+extern const char lock_page[];   /* 0.134: net.c, core 1: "ALM ..." messages */
 void access_keypad_test(void);                /* 0.132: 'alarm keypad test' */
 int  doorbell_pin(void);                      /* 0.131: the button GPIO, -1 = off */
 int  camera_clip_start(int seconds, char *name_out);   /* core 0: alarm video, recorded from camera_poll */
