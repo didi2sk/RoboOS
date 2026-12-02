@@ -950,6 +950,7 @@ static int wl_init(void)
     chk("assoc_listen", setint("assoc_listen", 10));
     chk("power save off", cmdint(0x56, 0));
     chk("bus:txglom", setint("bus:txglom", 0));
+    setint("allmulti", 1);                               /* 0.162: multicast (SSDP for Alexa) - quiet when the firmware has no such variable */
     chk("bcn_timeout", setint("bcn_timeout", 10));
     chk("assoc_retry_max", setint("assoc_retry_max", 3));
     u8 ev[16];

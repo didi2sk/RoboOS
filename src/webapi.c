@@ -721,6 +721,43 @@ logged_in:;
         put("{\"ok\":"); put(r ? "false" : "true"); put(",\"message\":"); put_str(msg); put("}\n");
         return olen;
     }
+    if (!strcmp(path, "/api/hue")) {                      /* 0.162: Philips Hue emulation for Alexa (hue.c) - settings */
+        if (get) {
+            head(200);
+            olen += hue_cfg_json(out + olen, omax - olen);
+            return olen;
+        }
+        if (!post) return fail(405, "use GET or POST");
+        char key[16], cmd[8] = "", name[28] = "", sv[32];
+        int id = 0, gpio = 0, dim = 0, inv = 0, en_v = -1, rest_v = -1, on_v = -1, bri_v = -1, force = 0, has_name = 0;
+        long n = 0;
+        jp = body; jend = body + blen; jerr = 0;
+        if (!eat('{')) return fail(400, "expected {\"cmd\":\"set|add|del|light\", ...}");
+        if (peek() != '}') do {
+            if (value(&n, key, sizeof(key)) != J_STR) return fail(400, jerr ? jerr : "expected a key");
+            if (!eat(':')) return fail(400, "expected ':'");
+            int k = value(&n, sv, sizeof(sv));
+            if (k == J_NONE) return fail(400, jerr);
+            int bv = k == J_TRUE ? 1 : k == J_FALSE ? 0 : -1;
+            if (!strcmp(key, "cmd") && k == J_STR) scopy(cmd, sv, sizeof(cmd));
+            else if (!strcmp(key, "id") && k == J_NUM) id = (int)n;
+            else if (!strcmp(key, "gpio") && k == J_NUM) gpio = (int)n;
+            else if (!strcmp(key, "name") && k == J_STR) { scopy(name, sv, sizeof(name)); has_name = 1; }
+            else if (!strcmp(key, "dim") && bv >= 0) dim = bv;
+            else if (!strcmp(key, "inv") && bv >= 0) inv = bv;
+            else if (!strcmp(key, "enabled") && bv >= 0) en_v = bv;
+            else if (!strcmp(key, "restore") && bv >= 0) rest_v = bv;
+            else if (!strcmp(key, "on") && bv >= 0) on_v = bv;
+            else if (!strcmp(key, "bri") && k == J_NUM && n >= 1 && n <= 254) bri_v = (int)n;
+            else if (!strcmp(key, "force") && bv >= 0) force = bv;
+            else return fail(400, "keys: cmd set|add|del|light, id, gpio, name, dim, inv, enabled, restore, on, bri 1-254, force");
+        } while (eat(','));
+        if (!eat('}')) return fail(400, "expected ',' or '}'");
+        const char *e = hue_cmd(cmd, id, gpio, has_name ? name : 0, dim, inv, en_v, rest_v, on_v, bri_v, force);
+        head(e ? (e[0] == 'i' && e[1] == 'n' && e[2] == ' ' ? 409 : 400) : 200);
+        put("{\"ok\":"); put(e ? "false" : "true"); put(",\"message\":"); put_str(e ? e : ""); put("}\n");
+        return olen;
+    }
     if (!strcmp(path, "/api/lock")) {                     /* 0.153: door access (lock.c) */
         if (get) return role >= 2 ? -11 : -12;            /* ip.c streams lock_web_json (-11 admin: card numbers too) */
         if (!post) return fail(405, "use GET or POST");
