@@ -72,6 +72,9 @@ void pco_event(int qual, int code, int zone);   /* qual 1 event / 3 restore, Con
 void pco_cmd(int argc, char **argv);
 int  pco_info(char *b, int max);
 int  modem_info(char *b, int max);       /* one status line for 'alarm' */
+void power_poll(void);                    /* 0.159: under-voltage watch (core 0, con_trygetc) */
+void power_cmd(int argc, char **argv);
+int  power_undervoltage(u32 *events);    /* 1 low now, 0 ok, -1 not known */
 void gps_cmd(int argc, char **argv);     /* 0.158: GPS of the LTE modem */
 int  modem_gps(long *lat, long *lon, int *alt_dm, int *kmh10, int *sats, int *age_s);   /* 1 = fresh fix; micro degrees */
 int  modem_gps_on(void);

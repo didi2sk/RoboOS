@@ -717,6 +717,7 @@ static void cmd_micro(int argc, char **argv) { (void)argc; (void)argv; camera_mi
 
 static const struct cmd cmds[] = {
     { "help",   "",                     "list of commands",                cmd_help   },
+    { "power",  "[watch]",              "is the 5 V supply good enough: under-voltage events since the start", power_cmd },
     { "info",   "",                     "board and system information",    cmd_info   },
     { "temp",   "",                     "CPU temperature",                 cmd_temp   },
     { "uptime", "",                     "time since boot",                 cmd_uptime },

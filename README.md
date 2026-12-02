@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.158**
+Current version: **0.159**
 
 ## Supported boards
 
@@ -555,6 +555,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.156: touch keypad TTP229-BSF (16 capacitive pads, 2-wire serial - not I2C): `alarm keypad touch [scl sdo]`, works for the alarm, door access and terminals; `alarm keypad test` shows the pads.
 0.157: the keypad / touch pad as the doorbell (`doorbell touch any|smart`): a visitor's touch rings the gong (photo, MQTT) while people who know the code just type it; `smart` does not ring for a code.
 0.158: LTE modem SIMCom A7670E (and SIM7600): registration on LTE (CEREG), speed kept with AT+IPREX, and its **GPS** - `gps`, map link by SMS (`GPS`), position in alarm SMS, MQTT `<base>/gps` + Home Assistant device tracker, `GET /api/gps`, clock from GPS.
+0.159: `power` - is the 5 V supply good enough: the board's own under-voltage detector is read (dips below about 4.63 V are counted, a warning is printed), `power watch` follows it live; also in `GET /api/status`.
 0.143: FIX Pi 3B+: straight to a 100 Mbit board (Pi 3B) it said `link up, 1000 Mbit` and set its MAC to 1000 while the wire ran at 100 = nothing got through; 1000 is now taken only when the 1000BASE-T receivers report OK.
 0.142: Pi 3B+: the LEDs on the network jack are switched on (RoboOS never enabled them); `net` shows what the PHY sees (link, auto-negotiation, what the other side offers, 1000 Mbit).
 0.141: FIX: while WiFi carried the traffic, a cable plugged in was never noticed (the link was only checked while frames were read from the cable) - so cable + WiFi (0.140) did not use the cable.
@@ -729,6 +730,18 @@ switch off, delete), the log and all settings. API: `GET /api/lock`, `POST /api/
 `{"cmd":"learn","name":"robo"}` / `{"cmd":"set","key":"open","value":"5"}` (admin). Home Assistant (MQTT discovery): a
 lock entity (unlock = open), an event entity (granted / denied / button / forced / held, with the name) and the door
 contact. Settings in `/LOCK.TXT`, the log in `/LOCK.LOG` (last 100 lines).
+
+### Is the power supply good enough? (0.159)
+
+```
+power           5 V supply: ok / dropped N times since the start / too low right now; core voltage, CPU temperature
+power watch     follow it live for 60 s - switch relays, the modem, WiFi on meanwhile
+```
+
+The Raspberry Pi watches its own 5 V rail; RoboOS reads that every half second, counts every dip below about 4.63 V
+and prints a yellow `[POWER] under-voltage` line. This tells whether feeding the Pi through the GPIO header (a shield,
+a modem board) or thin wires is enough: no dips while everything works at full load = fine. Dips cause SD card errors,
+WiFi drop-outs and restarts. `GET /api/status` carries `undervoltage_now` and `undervoltage_events`.
 
 ### LTE modem A7670E with GPS (0.158)
 
