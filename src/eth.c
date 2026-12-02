@@ -247,7 +247,7 @@ static int smsc_init(void)
 
     if ((r = reg_write(TX_CFG, TX_CFG_ON))) return fail("TX on", r);
     if ((r = reg_read(MAC_CR, &v))) return fail("MAC_CR", r);
-    if ((r = reg_write(MAC_CR, v | MAC_TXEN | MAC_RXEN))) return fail("MAC_CR", r);
+    if ((r = reg_write(MAC_CR, v | MAC_TXEN | MAC_RXEN | 0x00080000))) return fail("MAC_CR", r);   /* 0.162: + MCPAS = pass all multicast (SSDP for Alexa) */
     return 1;
 }
 

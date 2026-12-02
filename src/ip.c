@@ -30,6 +30,7 @@
 #include "lwip/prot/ip4.h"
 #include "lwip/tcp.h"
 #include "lwip/udp.h"
+#include "lwip/igmp.h"
 #include "netif/ethernet.h"
 #include "bearssl.h"
 br_ssl_engine_context *tls_engine(struct tls_conn *c);   /* tls.c */
@@ -75,6 +76,8 @@ static err_t link_out(struct netif *n, struct pbuf *p)
     return ERR_OK;
 }
 
+err_t hue_igmp_filter(struct netif *n, const ip4_addr_t *g, enum netif_mac_filter_action a);
+
 static err_t nif_init(struct netif *n)
 {
     n->name[0] = 'e'; n->name[1] = '0';
@@ -83,7 +86,8 @@ static err_t nif_init(struct netif *n)
     n->mtu = 1500;
     n->hwaddr_len = 6;
     memcpy(n->hwaddr, link_mac(), 6);
-    n->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
+    n->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET | NETIF_FLAG_IGMP;
+    n->igmp_mac_filter = hue_igmp_filter;
     netif_set_hostname(n, net_name());
     return ERR_OK;
 }
@@ -279,6 +283,7 @@ void ip_poll(int notify)
     ntp_tick();
     mqtt_poll(!ip4_addr_isany_val(*netif_ip4_addr(&nif)) && netif_is_link_up(&nif));
     pco_poll(!ip4_addr_isany_val(*netif_ip4_addr(&nif)) && netif_is_link_up(&nif));
+    hue_poll1(!ip4_addr_isany_val(*netif_ip4_addr(&nif)) && netif_is_link_up(&nif));
 
     if (!ip4_addr_cmp(netif_ip4_addr(&nif), &shown_ip)) {
         ip4_addr_copy(shown_ip, *netif_ip4_addr(&nif));
@@ -549,6 +554,7 @@ static int build_home(char *dst, int max)
     card("/alarm", "Alarm", "state, arm / disarm, zones, keypad and cards, settings");
     card("/lock", "Door access", "open the door, users with codes and cards, who came and when");
     card("/pins", "Pins", "the 40-pin header: what every pin does, who uses it, switch outputs");
+    card("/hue", "Alexa lights", "Philips Hue emulation: outputs and dimmers as lights for Alexa");
     card("/camera", "Camera", "live picture, photo, exposure, colours, IR light");
     if (intercom_enabled()) card("/door", "Door intercom", "listen to the door, hold to talk");
     card("/term", "Terminal", "the board's shell in the browser (admin)");
@@ -844,6 +850,22 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
     ip4addr_ntoa_r(ip_2_ip4(&pcb->remote_ip), from, sizeof(from));
 
     if (c->tls) https_hits++; else http_hits++;
+    if (hue_match(m, path)) {                            /* 0.162: Alexa's Hue bridge API - open on purpose, see hue.c */
+        char hp[96], hb[512];
+        int hl = 0, hx = 0;
+        while (path[hl] && hl < 95) { hp[hl] = path[hl]; hl++; }
+        hp[hl] = 0;
+        int bl = need < 511 ? need : 511;
+        for (int k = 0; k < bl; k++) hb[k] = body[k];
+        hb[bl] = 0;
+        char hm[8];
+        for (int k = 0; k < 7 && m[k]; k++) { hm[k] = m[k]; hm[k + 1] = 0; }
+        int n = hue_http(hm, hp, hb, c->req, HTTP_REQ, &hx);
+        stream_setup(c, hx ? "HTTP/1.0 200 OK\r\nContent-Type: text/xml\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+                           : "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+                     c->req, (u32)n);
+        return 3;
+    }
     int is_api = !strncmp(path, "/api", 4) && (path[4] == 0 || path[4] == '/');
     int role = 0;
     page_user[0] = 0;
@@ -995,6 +1017,10 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
     } else if (!strcmp(path, "/lock")) {                 /* 0.153: door access page */
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                      lock_page, (u32)strlen(lock_page));
+        return 3;
+    } else if (!strcmp(path, "/hue")) {                  /* 0.162: Hue lights for Alexa - settings */
+        stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                     hue_page, (u32)strlen(hue_page));
         return 3;
     } else if (!strcmp(path, "/pins")) {                 /* 0.154: the 40-pin header */
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",

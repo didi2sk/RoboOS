@@ -18,7 +18,7 @@
 #define MEMP_NUM_TCP_PCB            24   /* browsers keep several idle connections open */
 #define MEMP_NUM_TCP_PCB_LISTEN     4
 #define MEMP_NUM_TCP_SEG            48
-#define MEMP_NUM_SYS_TIMEOUT        12
+#define MEMP_NUM_SYS_TIMEOUT        14
 #define PBUF_POOL_SIZE              32
 
 #define LWIP_IPV4                   1
@@ -43,7 +43,7 @@
 #define LWIP_ACD                    0
 #define LWIP_AUTOIP                 0
 #define LWIP_DNS                    1
-#define LWIP_IGMP                   0
+#define LWIP_IGMP                   1   /* Hue emulation: SSDP multicast */
 #define LWIP_NETIF_HOSTNAME         1
 #define LWIP_NETIF_STATUS_CALLBACK  1
 #define LWIP_NETIF_LINK_CALLBACK    1

@@ -48,7 +48,7 @@ int pins_use(int g, char *b, int max)
     if (g < 0 || g > 27 || max < 48) return 0;
     b[0] = 0;
     if (alarm_pin_use(g, b, max)) return 1;
-    if (!(s = access_pin_use(g)) && !(s = lock_pin_use(g)) && !(s = doorbell_pin_use(g)) && !(s = display_pin_use(g)) &&
+    if (!(s = hue_pin_use(g)) && !(s = access_pin_use(g)) && !(s = lock_pin_use(g)) && !(s = doorbell_pin_use(g)) && !(s = display_pin_use(g)) &&
         !(s = dcf_pin_use(g)) && !(s = camera_pin_use(g)) && !(s = sound_pin_use(g)) && !(s = pwm_pin_use(g))) {
         int m = gpio_mode(g);
         if (g <= 1) s = "HAT ID EEPROM (do not use)";
