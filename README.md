@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.157**
+Current version: **0.158**
 
 ## Supported boards
 
@@ -554,6 +554,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.155: hardware PWM outputs (`pwm`, slider on `/pins`, MQTT / Home Assistant dimmable light) on GPIO12 / 13 / 18 / 19 - the IoT shield's OUT3 can dim a LED strip; shares the PWM block with the jack sound.
 0.156: touch keypad TTP229-BSF (16 capacitive pads, 2-wire serial - not I2C): `alarm keypad touch [scl sdo]`, works for the alarm, door access and terminals; `alarm keypad test` shows the pads.
 0.157: the keypad / touch pad as the doorbell (`doorbell touch any|smart`): a visitor's touch rings the gong (photo, MQTT) while people who know the code just type it; `smart` does not ring for a code.
+0.158: LTE modem SIMCom A7670E (and SIM7600): registration on LTE (CEREG), speed kept with AT+IPREX, and its **GPS** - `gps`, map link by SMS (`GPS`), position in alarm SMS, MQTT `<base>/gps` + Home Assistant device tracker, `GET /api/gps`, clock from GPS.
 0.143: FIX Pi 3B+: straight to a 100 Mbit board (Pi 3B) it said `link up, 1000 Mbit` and set its MAC to 1000 while the wire ran at 100 = nothing got through; 1000 is now taken only when the 1000BASE-T receivers report OK.
 0.142: Pi 3B+: the LEDs on the network jack are switched on (RoboOS never enabled them); `net` shows what the PHY sees (link, auto-negotiation, what the other side offers, 1000 Mbit).
 0.141: FIX: while WiFi carried the traffic, a cable plugged in was never noticed (the link was only checked while frames were read from the cable) - so cable + WiFi (0.140) did not use the cable.
@@ -728,6 +729,26 @@ switch off, delete), the log and all settings. API: `GET /api/lock`, `POST /api/
 `{"cmd":"learn","name":"robo"}` / `{"cmd":"set","key":"open","value":"5"}` (admin). Home Assistant (MQTT discovery): a
 lock entity (unlock = open), an event entity (granted / denied / button / forced / held, with the name) and the door
 contact. Settings in `/LOCK.TXT`, the log in `/LOCK.LOG` (last 100 lines).
+
+### LTE modem A7670E with GPS (0.158)
+
+The SIMCom **A7670E** board (LTE Cat-1 with GSM fallback, pins 5V GND RX TX PWR VBAT) works like the SIM800L for the
+alarm's SMS and calls - `modem on` finds it at 115200 baud and switches it to 9600 for good. Wiring: board **5V** ->
+Pi pin 2 or 4, **GND** -> pin 6, board **TX** -> Pi pin 10 (GPIO15), board **RX** -> Pi pin 8 (GPIO14); LTE and GNSS
+antennas on their sockets. It draws up to 2 A in bursts: a good 5 V supply (or its own). Calls need VoLTE / 2G from
+the operator; SMS works everywhere.
+
+```
+gps on            switch the module's GPS / GNSS receiver on (saved)      gps off
+gps               latitude, longitude, altitude, speed, satellites, a map link, GPS time
+```
+
+The first position takes 1-5 minutes with the GNSS antenna under open sky. Then:
+
+- SMS `GPS` (or `WHERE`) from a listed number -> a map link comes back; the alarm SMS carries the link too,
+- MQTT `<base>/gps` (JSON latitude / longitude / altitude / speed / satellites) and a Home Assistant **device
+  tracker** "Position" (the board shows on the map), `GET /api/gps`,
+- the clock is set from GPS when there is no NTP (no network at all needed).
 
 ### The keypad as the doorbell - a hidden keypad (0.157)
 
