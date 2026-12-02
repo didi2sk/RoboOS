@@ -259,6 +259,41 @@ void rtc_write(u64 t)
     if (i2c_read_reg((u8)rtc_addr, 0x0F, &st, 1) == 0 && (st & 0x80)) { st &= 0x7F; i2c_write_reg((u8)rtc_addr, 0x0F, &st, 1); }
 }
 
+static void put_c100(const char *what, int v, const char *unit);
+#ifndef SENSORS_NO_LOG
+/* `rtc`: look at the clock chip (v0.160). `rtc` shows chip time next to the system time + status + temperature,
+ * `rtc set` writes the system time into the chip, `rtc raw` dumps registers 00-12 (hex). */
+void rtc_cmd(int argc, char **argv)
+{
+    if (!rtc_present()) { kprintf("no clock chip found at 0x68 (see `i2c scan`)\n"); return; }
+    u8 r[19], st = 0;
+    if (i2c_read_reg((u8)rtc_addr, 0x00, r, 19)) { kprintf("0x68 does not answer the register read\n"); return; }
+    st = r[0x0F];
+    if (argc > 1 && !strcmp(argv[1], "raw")) {
+        for (int i = 0; i < 19; i++) kprintf("%s%02x:%02x", i % 8 ? "  " : (i ? "\n" : ""), i, r[i]);
+        kprintf("\n");
+        return;
+    }
+    if (argc > 1 && !strcmp(argv[1], "set")) {
+        u64 t = clock_now();
+        if (!t) { kprintf("the system clock is not set yet - use `time sync` or `time set` first\n"); return; }
+        rtc_write(t);
+        kprintf("clock chip set from the system time\n");
+        return;
+    }
+    int y = 2000 + bcd(r[6]) + ((r[5] & 0x80) ? 100 : 0);
+    int hour = (r[2] & 0x40) ? (bcd(r[2] & 0x1F) % 12 + ((r[2] & 0x20) ? 12 : 0)) : bcd(r[2] & 0x3F);
+    kprintf("clock chip (UTC): %04d-%02d-%02d %02d:%02d:%02d\n", y, bcd(r[5] & 0x1F), bcd(r[4] & 0x3F), hour, bcd(r[1] & 0x7F), bcd(r[0] & 0x7F));
+    u64 tr = rtc_read(), tn = clock_now();
+    if (tn) { char b[40]; clock_format(b, tn, 0); kprintf("system time:      %s (local)\n", b); }
+    if (tr && tn) { long long d = (long long)tn - (long long)tr; kprintf("difference:       %lld s (system - chip)\n", d); }
+    kprintf("oscillator:       %s\n", (st & 0x80) ? "STOPPED (battery was empty / missing, or never set) - `rtc set`" : "running");
+    if (r[0x11] <= 0x7F) { int tc = (int)(signed char)r[0x11] * 100 + (r[0x12] >> 6) * 25; put_c100("chip temp", tc, "C"); }
+    if (!tr) kprintf("note: the chip time is not valid (year < 2024 or oscillator stopped), the boot will not use it\n");
+    else kprintf("the chip keeps the time; after a power-off without network the boot takes it from here\n");
+}
+#endif
+
 /* ---------------- command ---------------- */
 
 static void put_c100(const char *what, int v, const char *unit)

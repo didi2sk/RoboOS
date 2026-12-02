@@ -435,6 +435,7 @@ void sensors_log_boot(void);         /* /SENSLOG.TXT: log every N minutes to /LO
 void sensors_log_poll(void);         /* core 0, con_trygetc */
 int  sensors_log_every(void);        /* minutes, 0 = off */
 void sensors_cmd(int argc, char **argv);
+void rtc_cmd(int argc, char **argv);
 int  rtc_present(void);
 u64  rtc_read(void);                     /* Unix time from the DS3231, 0 = none */
 void rtc_write(u64 t);
