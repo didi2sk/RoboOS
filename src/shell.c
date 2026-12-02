@@ -302,6 +302,7 @@ static void net_status(void)
 {
     int code, full = 0; u32 hc;
     const char *bad = eth_error(&code, &hc);
+    if (link_is_off()) kprintf("NETWORK SWITCHED OFF ('net on')\n");
     kprintf("chip:  %s, id %08x\n", eth_chip_name(), eth_chip());
     if (bad) { kprintf("init:  FAILED at %s (%d, HCINT %x)\n", bad, code, hc); return; }
     kprintf("MAC:   "); put_mac(eth_mac()); con_putc('\n');
@@ -364,16 +365,33 @@ static void net_test(u32 secs)
     kprintf("       rx polls with no data: %u\n", eth_stat.rx_empty);
 }
 
+static void save_link(void)                              /* /LINK.TXT: "ip wifi|auto" + optional "off" */
+{
+    char t[24];
+    const char *a = link_ip_wifi() ? "ip wifi\r\n" : "ip auto\r\n";
+    int n = 0;
+    while (*a) t[n++] = *a++;
+    if (link_is_off()) { t[n++] = 'o'; t[n++] = 'f'; t[n++] = 'f'; t[n++] = '\r'; t[n++] = '\n'; }
+    if (!fat_mounted() || fat_write_file("/LINK.TXT", t, (u32)n)) kprintf("(not saved: no SD card or write error)\n");
+}
+
 static void cmd_net(int argc, char **argv)
 {
-    static const char *usage = "net [who | send <name|all> <text> | name [new] | ip wifi|auto | speed 100|1000 | loop on|off | test [s]]";
+    static const char *usage = "net [off | on | who | send <name|all> <text> | name [new] | ip wifi|auto | speed 100|1000 | loop on|off | test [s]]";
+    if (argc > 1 && (!strcmp(argv[1], "off") || !strcmp(argv[1], "on"))) {   /* 0.161: all network traffic off / on */
+        int off = argv[1][1] == 'f';
+        io_lock(); link_set_off(off); io_unlock();
+        save_link();
+        kprintf("Network: %s - %s\n", off ? "OFF" : "on", off ? "nothing is sent or received (web, MQTT, time, alarm keypads); also after a reboot; 'net on' brings it back"
+                                                              : "the link comes up again, DHCP asks for an address");
+        return;
+    }
     if (argc > 1 && !strcmp(argv[1], "ip")) {             /* 0.140: TCP/IP on WiFi, the cable only for RoboOS messages */
         if (argc > 2) {
             int w = !strcmp(argv[2], "wifi");
             if (!w && strcmp(argv[2], "auto")) { need(usage); return; }
             io_lock(); link_set_ip_wifi(w); io_unlock();
-            const char *t = w ? "ip wifi\r\n" : "ip auto\r\n";
-            if (!fat_mounted() || fat_write_file("/LINK.TXT", t, (u32)strlen(t))) kprintf("(not saved: no SD card or write error)\n");
+            save_link();
         }
         kprintf("TCP/IP (web, MQTT, time): %s\n", link_ip_wifi() ? "on WiFi while it is connected, even with a cable in" : "on the cable when it is in, else WiFi");
         kprintf("RoboOS messages (alarm keypads): on every link that is up (cable %s, WiFi %s)\n",

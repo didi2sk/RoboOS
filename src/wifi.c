@@ -756,7 +756,7 @@ static void add_bss(const u8 *p, int len)
 /* joining: set by events (on core 1 once WiFi is up) */
 static volatile int j_ssid_ok, j_link, j_keyed, j_fail, j_need_key, j_told;
 static char j_ssid[33], j_pass[64];
-static int cfg_band;
+static int cfg_band, cfg_off;                         /* cfg_off: 'wifi off' - /WIFI.TXT keeps the network but the boot leaves the chip off */
 static int j_want, j_tries, pmk_ok, j_first;                       /* j_want: keep re-joining j_ssid (until 'wifi leave') */
 static u64 j_next_try, j_started, j_fail_at;
 /* the last joins, for one photo of 'wifi': when each step came (ms after the join was sent) */
@@ -1375,7 +1375,7 @@ static int load_cfg(void)
     struct fat_file f;
     char b[200];
     cfg_ssid[0] = cfg_psk[0] = 0;
-    cfg_band = 0;
+    cfg_band = 0; cfg_off = 0;
     if (!fat_mounted() || fat_open("/WIFI.TXT", &f) || f.is_dir) return 0;
     int n = fat_read(&f, b, sizeof(b) - 1);
     if (n <= 0) return 0;
@@ -1388,6 +1388,7 @@ static int load_cfg(void)
         char *dst = 0; int max = 0;
         if (!strncmp(l, "ssid=", 5)) { dst = cfg_ssid; max = 32; l += 5; }
         else if (!strncmp(l, "psk=", 4)) { dst = cfg_psk; max = 63; l += 4; }
+        else if (!strncmp(l, "off=1", 5)) cfg_off = 1;
         else if (!strncmp(l, "band=", 5)) cfg_band = l[5] == '5' ? 1 : l[5] == '2' ? 2 : 0;
         if (dst) { int i = 0; for (; l[i] && i < max; i++) dst[i] = l[i]; dst[i] = 0; }
         l = e ? e + 1 : 0;
@@ -1406,6 +1407,7 @@ static void save_cfg(const char *ssid, const char *psk)
     while (*t) b[n++] = *t++;
     while (psk && *psk && n < 116) b[n++] = *psk++;
     b[n++] = '\r'; b[n++] = '\n';
+    if (cfg_off) { t = "off=1\r\n"; while (*t) b[n++] = *t++; }
     if (cfg_band) { t = cfg_band == 1 ? "band=5\r\n" : "band=2\r\n"; while (*t) b[n++] = *t++; }
     if (!fat_mounted() || fat_write_file("/WIFI.TXT", b, (u32)n)) kprintf("(not saved: no SD card or write error)\n");
 }
@@ -1414,6 +1416,7 @@ static void save_cfg(const char *ssid, const char *psk)
 void wifi_boot(void)
 {
     if (!load_cfg()) return;
+    if (cfg_off) { kprintf("WiFi: switched off ('wifi on' starts it)\n"); return; }
     if (wifi_start()) { kprintf("WiFi: %s%s%s\n", werr, missing[0] ? " " : "", missing); return; }
     /* the join itself is left to the I/O core (wifi_recv): sent from here, during the boot, nobody answered
      * the router's WPA handshake until core 1 ran - it gave up and the join waited 20 s for the retry */
@@ -1465,6 +1468,7 @@ void wifi_cmd(int argc, char **argv)
         if (!w.up && wifi_start()) { kprintf("WiFi: %s%s%s\n", werr, missing[0] ? " " : "", missing); return; }
         const char *pass = argc > 3 ? argv[3] : 0;
         if (join_send(argv[2], pass)) { kprintf("join: %s\n", werr); return; }
+        cfg_off = 0;
         save_cfg(argv[2], pass);
         kprintf("joining %s... (Ctrl+C stops waiting; saved in /WIFI.TXT)\n", argv[2]);
         wait_join();
@@ -1483,6 +1487,28 @@ void wifi_cmd(int argc, char **argv)
             if (w.up) { io_lock(); cmdint(142, (u32)b); io_unlock(); }
             kprintf("WiFi band: %s%s\n", bn[b], j_ssid_ok ? " - 'wifi join' again to switch now" : "");
         } else kprintf("WiFi band: %s\n", bn[cfg_band]);
+        return;
+    }
+    if (argc > 1 && !strcmp(argv[1], "off")) {            /* leave + stay off, also after a reboot (the network stays in /WIFI.TXT) */
+        if (w.up) { io_lock(); wlcmd(1, 52, 0, 0, 0, 0); io_unlock(); }   /* WLC_DISASSOC */
+        j_link = j_keyed = j_ssid_ok = 0; j_told = 0; j_want = 0; j_first = 0;
+        if (load_cfg() || cfg_ssid[0]) { cfg_off = 1; save_cfg(cfg_ssid, cfg_psk[0] ? cfg_psk : 0); }
+        else kprintf("(no network saved in /WIFI.TXT: the switch-off is only until the next boot)\n");
+        kprintf("WiFi: off - no connecting, also after a reboot ('wifi on' switches it back)\n");
+        return;
+    }
+    if (argc > 1 && !strcmp(argv[1], "on")) {
+        if (!load_cfg()) { kprintf("WiFi: no network saved - 'wifi join <network> [password]'\n"); return; }
+        cfg_off = 0;
+        save_cfg(cfg_ssid, cfg_psk[0] ? cfg_psk : 0);
+        if (!w.up && wifi_start()) { kprintf("WiFi: %s%s%s\n", werr, missing[0] ? " " : "", missing); return; }
+        int sl = (int)strlen(cfg_ssid), pl = (int)strlen(cfg_psk);
+        if (sl < 1 || sl > 32 || (pl && (pl < 8 || pl > 63))) { kprintf("WiFi: bad name or password in /WIFI.TXT\n"); return; }
+        memset(j_ssid, 0, sizeof(j_ssid)); memcpy(j_ssid, cfg_ssid, (size_t)sl);
+        memset(j_pass, 0, sizeof(j_pass)); memcpy(j_pass, cfg_psk, (size_t)pl);
+        j_first = 1; j_tries = 0; j_next_try = 0;
+        j_want = 1;
+        kprintf("WiFi: on - joining %s in the background ('wifi' shows how it goes)\n", cfg_ssid);
         return;
     }
     if (argc > 1 && (!strcmp(argv[1], "leave") || !strcmp(argv[1], "forget"))) {
@@ -1505,7 +1531,7 @@ void wifi_cmd(int argc, char **argv)
         if (!strcmp(argv[1], "scan")) scan();
         return;
     }
-    if (argc > 1) { kprintf("usage: wifi [init | scan | join <network> [password] | band 2|5|auto | leave | forget]\n"); return; }
+    if (argc > 1) { kprintf("usage: wifi [init | scan | join <network> [password] | band 2|5|auto | leave | forget | off | on]\n"); return; }
     if (!w.up) { kprintf("WiFi off ('wifi init' or 'wifi scan' starts it; firmware in /FIRMWARE)\n"); return; }
     kprintf("WiFi: chip %d rev %d, firmware %s\n  MAC %02x:%02x:%02x:%02x:%02x:%02x\n",
             w.chipid == 0x4345 ? 43455 : w.chipid, w.chiprev, w.ver,
