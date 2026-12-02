@@ -86,8 +86,10 @@ static void init(void)
         char b[NET_NAME_MAX + 2];
         name_from_file = 1;
         if (!fat_open("/LINK.TXT", &f) && !f.is_dir) {   /* 0.140: "ip wifi" */
-            int n = fat_read(&f, b, 7);
-            if (n >= 7 && !memcmp_n(b, "ip wifi", 7)) link_set_ip_wifi(1);
+            char lb[32];
+            int n = fat_read(&f, lb, sizeof(lb));
+            if (n >= 7 && !memcmp_n(lb, "ip wifi", 7)) link_set_ip_wifi(1);
+            for (int i = 0; i + 3 <= n; i++) if (!memcmp_n(lb + i, "off", 3)) link_set_off(1);   /* 0.161 `net off` */
         }
         if (!fat_open("/NAME.TXT", &f) && !f.is_dir) {
             int n = fat_read(&f, b, NET_NAME_MAX);

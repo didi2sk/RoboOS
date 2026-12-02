@@ -13,6 +13,11 @@ static int eth_ok(void) { return eth_present() && !eth_error(0, 0); }
 static int ip_on_wifi;
 void link_set_ip_wifi(int on) { ip_on_wifi = on; }
 int  link_ip_wifi(void) { return ip_on_wifi; }
+/* 0.161: `net off` = all traffic stopped (Ethernet and WiFi stay as they are, but nothing is sent or read and
+ * lwIP sees the link as down: no DHCP, web, MQTT, time, RoboOS messages); `net on` brings it back; /LINK.TXT "off" */
+static int net_off;
+void link_set_off(int off) { net_off = off; }
+int  link_is_off(void) { return net_off; }
 int  link_eth_up(void) { return eth_ok() && eth_link_cached() > 0; }
 
 /* 1 = WiFi carries the traffic */
@@ -25,14 +30,15 @@ int link_wifi(void)
 }
 
 int link_present(void) { return eth_ok() || wifi_up(); }
-int link_up(void) { return link_wifi() ? wifi_joined() : (eth_ok() && eth_link_cached() > 0); }
+int link_up(void) { if (net_off) return 0; return link_wifi() ? wifi_joined() : (eth_ok() && eth_link_cached() > 0); }
 const u8 *link_mac(void) { return link_wifi() ? wifi_mac() : eth_mac(); }
 const char *link_name(void) { return link_wifi() ? "WiFi" : "Ethernet"; }
 
-int link_send(const void *f, int len) { return link_wifi() ? wifi_send(f, len) : eth_send(f, len); }
+int link_send(const void *f, int len) { if (net_off) return -1; return link_wifi() ? wifi_send(f, len) : eth_send(f, len); }
 
 int link_recv(void *buf, int max)
 {
+    if (net_off) return 0;
     if (link_wifi()) return wifi_recv(buf, max, 1);
     if (wifi_up()) wifi_recv(buf, max, 0);                /* only its events (scan, join) */
     return eth_ok() ? eth_recv(buf, max) : 0;
@@ -43,6 +49,7 @@ int link_recv(void *buf, int max)
 int link_recv2(void *buf, int max, int *src)
 {
     static int turn;
+    if (net_off) return 0;
     if (eth_ok()) eth_link_poll();                        /* 0.141: before, the link was only looked at while frames were read
                                                              from the cable - on WiFi a cable plugged in was never noticed */
     int w = link_wifi();

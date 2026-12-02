@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.160**
+Aktuálna verzia: **0.161**
 
 ## Podporované dosky
 
@@ -551,6 +551,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.156: dotyková klávesnica TTP229-BSF (16 kapacitných plôšok, dvojvodičová sériová linka - nie I2C): `alarm keypad touch [scl sdo]`, funguje pre alarm, prístupový systém aj terminály; `alarm keypad test` ukáže plôšky.
 0.157: klávesnica / dotyková plocha ako zvonček (`doorbell touch any|smart`): dotyk návštevy zazvoní (gong, fotka, MQTT), kto pozná kód, ho jednoducho zadá; `smart` pri zadávaní kódu nezvoní.
 0.158: LTE modem SIMCom A7670E (a SIM7600): registrácia v LTE (CEREG), rýchlosť uložená cez AT+IPREX a jeho **GPS** - `gps`, odkaz na mapu cez SMS (`GPS`), poloha v poplachovej SMS, MQTT `<base>/gps` + sledovanie polohy v Home Assistant, `GET /api/gps`, čas z GPS.
+0.161: `wifi off` / `wifi on` (odpojí a zostane vypnuté aj po reštarte: /WIFI.TXT si pamätá sieť a riadok `off=1`; `wifi on` spustí čip a znova sa pripojí; `wifi forget` stále sieť zmaže) a `net off` / `net on` (zastaví / obnoví všetku sieťovú prevádzku, uložené v /LINK.TXT).
 0.160: `rtc` - pohľad na hodinový čip DS3231: jeho čas vedľa systémového, rozdiel, či beží oscilátor (batéria), teplota čipu; `rtc set` zapíše systémový čas do čipu, `rtc raw` vypíše registre. Test, že drží čas: nastav ho (NTP alebo `time set`), vypni na pár minút, spusti bez siete, `time`.
 0.159: `power` - stačí 5 V napájanie: číta sa vlastný detektor podpätia dosky (poklesy pod približne 4,63 V sa počítajú a vypíše sa varovanie), `power watch` to sleduje naživo; aj v `GET /api/status`.
 0.143: OPRAVA Pi 3B+: priamo s doskou na 100 Mbit (Pi 3B) hlásil `link up, 1000 Mbit` a nastavil MAC na 1000, hoci kábel bežal na 100 = nič neprešlo; 1000 sa teraz berie, len keď prijímače 1000BASE-T hlásia OK.
