@@ -464,6 +464,7 @@ logged_in:;
             put(",\"unix\":"); put_i((long)now);
         }
         if (tc >= 0) { put(",\"cpu_temp_mc\":"); put_i(tc); }
+        { u32 ue = 0; int un = power_undervoltage(&ue); if (un >= 0) { put(",\"undervoltage_now\":"); put(un ? "true" : "false"); put(",\"undervoltage_events\":"); put_i((long)ue); } }
         put("}\n");
         return olen;
     }

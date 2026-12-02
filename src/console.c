@@ -190,6 +190,7 @@ static int raw_trygetc(void)
     pins_poll();                                /* 0.154: writes /PINS.TXT after web changes */
     lock_poll();                                /* door access (0.153): relay, exit button, door contact */
     modem_poll();
+    power_poll();                               /* 0.159: under-voltage of the 5 V supply */
     intercom_poll();                            /* door intercom (0.148): I2S on / off */                               /* GSM/LTE modem (0.144) */
     update_web_poll();                          /* kernel update from the web page (0.122) */
     files_poll();                               /* web file manager: list / read / delete on the card (0.117) */                            /* doorbell button + door radar (0.105) */
