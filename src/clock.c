@@ -260,6 +260,7 @@ void time_cmd(int argc, char **argv)
     else if (set_by == 2) kprintf("set by hand\n");
     else if (set_by == 3) kprintf("from the battery clock (DS3231), NTP not yet\n");
     else if (set_by == 4) kprintf("from the DCF77 radio signal ('dcf' for details)\n");
+    else if (set_by == 5) kprintf("from GPS ('gps' for details)\n");
     int az = zone_min < 0 ? -zone_min : zone_min;
     kprintf("ntp: %s, zone: UTC%c%d", server[0] ? server : "off", zone_min < 0 ? '-' : '+', az / 60);
     if (az % 60) kprintf(":%02d", az % 60);

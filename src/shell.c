@@ -744,6 +744,7 @@ static const struct cmd cmds[] = {
     { "alarm",  "[on|off|arm|home|disarm <code>|zone|set|keypad|rfid|card|log|test]", "burglar alarm: zones, siren, keypad + cards, photos + video, web page /alarm, Home Assistant", alarm_cmd },
     { "intercom", "[on|off|volume|gain|beep|mic|test]", "door intercom: INMP441 mic + MAX98357A speaker on I2S, talk on the web page /door", intercom_cmd },
     { "pco",    "[on|off|host|backup|account|format|key|heartbeat|test|send]", "alarm reports to a monitoring centre (PCO) with SIA DC-09 (Contact ID / SIA) over TCP/UDP", pco_cmd },
+    { "gps",    "[on|off]",             "GPS position from the LTE modem (A7670E / SIM7600): map link, time, MQTT, SMS", gps_cmd },
     { "modem",  "[on|off|number|pin|set|sms|call|at]", "GSM/LTE modem (SIM800L, A7670, SIM7600) on GPIO14/15: alarm SMS, calls, SMS commands", modem_cmd },
     { "doorbell", "[on [pin]|off|test|radar <pin>|...]", "video doorbell: button -> photo + gong + Home Assistant; door radar", doorbell_cmd },
     { "microscope", "", "camera full screen: zoom 1-2.5x (+ -), arrows, space photo, v video, q quit", cmd_micro },

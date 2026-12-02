@@ -72,6 +72,13 @@ void pco_event(int qual, int code, int zone);   /* qual 1 event / 3 restore, Con
 void pco_cmd(int argc, char **argv);
 int  pco_info(char *b, int max);
 int  modem_info(char *b, int max);       /* one status line for 'alarm' */
+void gps_cmd(int argc, char **argv);     /* 0.158: GPS of the LTE modem */
+int  modem_gps(long *lat, long *lon, int *alt_dm, int *kmh10, int *sats, int *age_s);   /* 1 = fresh fix; micro degrees */
+int  modem_gps_on(void);
+int  modem_gps_link(char *o, int max);
+int  modem_gps_json(char *o, int max);
+int  modem_gps_mqtt_next(char *sub, int smax, char *pl, int pmax, int *retain);
+void modem_gps_resend(void);
 int  alarm_sms_cmd(const char *text, const char *from, char *reply, int max);
 void uart_bt_init(int flow);
 void uart_bt_baud(u32 baud);

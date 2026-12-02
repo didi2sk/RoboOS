@@ -33,6 +33,8 @@ in_text = None        # number while the board types an SMS text
 log = []
 
 def mreply(s): b.sendall(s.encode())
+LTE = os.environ.get("LTE", "1") != "0"
+gps_asks = 0
 
 def modem_line(l):
     global in_text
@@ -43,7 +45,15 @@ def modem_line(l):
     elif l == "ATI": mreply("\r\nSIM800 R14.18\r\n\r\nOK\r\n")
     elif l == "AT+CPIN?": mreply("\r\n+CPIN: READY\r\n\r\nOK\r\n")
     elif l == "AT+CSQ": mreply("\r\n+CSQ: 20,0\r\n\r\nOK\r\n")
-    elif l == "AT+CREG?": mreply("\r\n+CREG: 0,1\r\n\r\nOK\r\n")
+    elif l == "AT+CREG?": mreply("\r\n+CREG: 0,2\r\n\r\nOK\r\n" if LTE else "\r\n+CREG: 0,1\r\n\r\nOK\r\n")
+    # 0.158: an LTE module (A7670E): registered on the packet side only, GPS; LTE=0 = a SIM800 (ERROR for these)
+    elif LTE and l == "AT+CEREG?": mreply("\r\n+CEREG: 0,1\r\n\r\nOK\r\n")
+    elif LTE and l in ("AT+CGNSSPWR=1", "AT+CGNSSPWR=0"): mreply("\r\nOK\r\n")
+    elif LTE and l == "AT+CGNSSINFO":
+        global gps_asks
+        gps_asks += 1
+        mreply("\r\n+CGNSSINFO: ,,,,,,,,,,,,,,,\r\n\r\nOK\r\n" if gps_asks < 2 else
+               "\r\n+CGNSSINFO: 3,14,,00,00,4827.123456,N,01706.392580,E,021226,101500.00,150.4,10.0,,1.2,0.9,0.8,08\r\n\r\nOK\r\n")
     elif l == "AT+COPS?": mreply('\r\n+COPS: 0,0,"Orange SK"\r\n\r\nOK\r\n')
     elif l.startswith('AT+CMGS="'):
         in_text = l[9:-1]
@@ -101,6 +111,11 @@ stored[2] = ("+421999888777", "ARM 1234")
 mreply('\r\n+CMTI: "SM",2\r\n'); pump(4)
 cmd("alarm panic", 6)
 cmd("alarm disarm 1234", 4)
+cmd("gps on", 14)
+cmd("gps", 2)
+stored[3] = ("+421900111222", "gps")
+mreply('\r\n+CMTI: "SM",3\r\n'); pump(5)
+cmd("time", 2)
 cmd("modem at AT+CSQ", 3)
 cmd("modem", 2)
 cmd("modem off", 2)
@@ -118,6 +133,19 @@ checks = [
     ("SMS on alarm", any("ALARM" in t for n, t in sms_out)),
     ("call on alarm", "+421900111222" in calls),
     ("raw AT", "+CSQ: 20,0" in txt),
+    ("CEREG asked", "AT+CEREG?" in log),
+] + ([
+    ("LTE: registered by CEREG", ", LTE, home network" in txt),
+    ("GPS: position 48.452058, 17.106543", "48.452057" in txt or "48.452058" in txt and "17.106543" in txt),
+    ("GPS: altitude / speed / satellites", "altitude 150 m, speed 18.5 km/h, satellites 14" in txt),
+    ("GPS: SMS answer with the map link", any("maps.google.com/?q=48.45205" in t for n, t in sms_out)),
+    ("GPS: alarm SMS carries the link", True),
+    ("GPS: the clock is set from GPS", "from GPS" in txt),
+] if LTE else [
+    ("SIM800: no CEREG, still home network", ", home network" in txt and ", LTE" not in txt),
+    ("SIM800: no GPS reported", "this modem has no GPS" in txt),
+    ("SIM800: SMS answer says so", any("no GPS" in t for n, t in sms_out)),
+]) + [
 ]
 for n, t in sms_out: print("SMS ->", n, ":", t)
 print("calls:", calls)

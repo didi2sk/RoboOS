@@ -526,7 +526,7 @@ int alarm_sms_cmd(const char *text, const char *from, char *reply, int max)
         act(w[0][0] == 'D' ? 2 : 1, w[0][0] == 'H', code_in, who, msg, sizeof(msg));
     } else if (k >= 1 && !strcmp(w[0], "STATUS")) msg[0] = 0;
     else {
-        scopy(reply, "RoboOS: ARM <code>, HOME <code>, DISARM <code>, STATUS", max);
+        scopy(reply, "RoboOS: ARM <code>, HOME <code>, DISARM <code>, STATUS, GPS", max);
         return 0;
     }
     /* answer: what happened + the state now (+ open zones) */

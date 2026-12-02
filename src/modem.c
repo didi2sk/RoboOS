@@ -67,7 +67,26 @@ static void tx(const char *s) { for (; *s; s++) uart_modem_putc((u8)*s); }
 /* ---------------- jobs ---------------- */
 
 enum { J_AT, J_SMS, J_DIAL, J_READ };
-enum { P_NONE, P_PROBE, P_ATI, P_CPIN, P_CSQ, P_CREG, P_COPS, P_READ, P_RAW, P_IPR, P_LAST };
+enum { P_NONE, P_PROBE, P_ATI, P_CPIN, P_CSQ, P_CREG, P_COPS, P_READ, P_RAW, P_IPR, P_CEREG, P_GPSPWR, P_GPS, P_LAST };
+/* 0.158 LTE modules (owner's A7670E): the packet side registers on its own (+CEREG) - on an LTE-only cell +CREG can
+ * stay 0 / 2 while the module is on the network. reg = the better of the two; a modem without CEREG (SIM800) is asked once. */
+static int creg = -1, ereg = -1, no_cereg;
+
+/* 0.158 GPS / GNSS of the LTE module: AT+CGNSSPWR=1 (A7670; older SIM7600: AT+CGPS=1), then every 5 s AT+CGNSSINFO
+ * (AT+CGPSINFO). The answer is found by its N|S and E|W fields, so both layouts work:
+ *   +CGNSSINFO: 3,14,,00,00,4827.123456,N,01706.123456,E,021226,101500.00,150.0,0.0,,1.2,0.9,0.8,08
+ *   +CGPSINFO: 4827.123456,N,01706.123456,E,021226,101500.0,150.0,0.0,
+ * latitude / longitude come as ddmm.mmmmmm (or plain degrees on some firmware: told by the digits before the point). */
+static int gps_on, gps_state, gps_old, gps_bad;           /* state 0 = not powered yet, 1 = running; old = the CGPS commands */
+static volatile u8 gk;
+static int g_fix, g_sats, g_alt_dm, g_kmh10;              /* under gk: core 1 (MQTT, web) reads */
+static long g_lat, g_lon;                                 /* micro degrees */
+static u64 g_fix_us, g_unix, g_set_us;
+static u32 g_fixes;
+static volatile int g_mq;                                 /* a new position for MQTT */
+static u64 next_gps;
+static void GL(void) { while (__atomic_test_and_set(&gk, __ATOMIC_ACQUIRE)) ; }
+static void GU(void) { __atomic_clear(&gk, __ATOMIC_RELEASE); }
 struct job { u8 type, purpose; char a[24]; char text[164]; int ms; };
 #define NJ 16
 static struct job jq[NJ];
@@ -97,7 +116,7 @@ static int at(const char *c, int purpose, int ms) { return push(J_AT, purpose, c
 static struct job cur;
 static int busy, phase;                                   /* phase: J_SMS 1 = waiting for '>', 2 = for OK */
 static u64 deadline;
-static char rbuf[4][100];                                 /* lines collected for the current job */
+static char rbuf[4][140];                                 /* lines collected for the current job */
 static int rn;
 static char rd_from[24];
 
@@ -145,6 +164,7 @@ static void load(void)
         else if (!strcmp(l, "sms_disarm")) sms_disarm = yes;
         else if (!strcmp(l, "call")) do_call = yes;
         else if (!strcmp(l, "commands")) cmds = yes;
+        else if (!strcmp(l, "gps")) gps_on = yes;
     }
 }
 
@@ -159,7 +179,7 @@ static int save(void)
     for (int i = 0; i < nn; i++) { P("number "); P(nums[i]); P("\r\n"); }
     P("pin "); P(pin[0] ? pin : "none"); P("\r\n");
     ONOFF("sms_alarm", sms_alarm); ONOFF("sms_arm", sms_arm); ONOFF("sms_disarm", sms_disarm);
-    ONOFF("call", do_call); ONOFF("commands", cmds);
+    ONOFF("call", do_call); ONOFF("commands", cmds); ONOFF("gps", gps_on);
     #undef P
     #undef ONOFF
     b[n] = 0;
@@ -171,7 +191,8 @@ static int save(void)
 static void start(void)
 {
     jlock(); jh = jt = 0; junlock();
-    busy = 0; ready = 0; probes = 0; misses = 0; baud = 9600;
+    busy = 0; ready = 0; probes = 0; misses = 0; baud = 9600; creg = ereg = -1; no_cereg = 0;
+    gps_state = 0; gps_old = 0; gps_bad = 0; next_gps = 0;
     model[0] = oper[0] = lasterr[0] = 0; csq = 99; reg = -1; sim = 0;
     rxh = rxt = 0;
     uart_modem_open(9600);
@@ -211,9 +232,164 @@ static void after_sim(void)
     at("AT+CMGD=1,4", P_NONE, 10000);                     /* old messages out (a stale DISARM must not run now) */
     at("AT+CSQ", P_CSQ, 2000);
     at("AT+CREG?", P_CREG, 2000);
+    if (!no_cereg) at("AT+CEREG?", P_CEREG, 2000);
     at("AT+COPS?", P_COPS, 10000);
     ready = 1;
 }
+
+/* ---------------- GPS (0.158) ---------------- */
+
+static void gps_show(void);
+
+/* "4827.123456" (ddmm.mmmmmm) or "48.452058" (degrees) -> micro degrees */
+static long gps_deg(const char *s, int ddmm)
+{
+    long ip = 0, fp = 0; int fd = 0;
+    while (*s >= '0' && *s <= '9') ip = ip * 10 + (*s++ - '0');
+    if (*s == '.') for (s++; *s >= '0' && *s <= '9' && fd < 6; s++, fd++) fp = fp * 10 + (*s - '0');
+    while (fd++ < 6) fp *= 10;
+    if (!ddmm) return ip * 1000000 + fp;
+    return (ip / 100) * 1000000 + ((ip % 100) * 1000000 + fp) / 60;
+}
+static int gps_num10(const char *s)                      /* "150.4" -> 1504 */
+{
+    int v = 0, neg = *s == '-';
+    if (neg) s++;
+    while (*s >= '0' && *s <= '9' && v < 10000000) v = v * 10 + (*s++ - '0');
+    v *= 10;
+    if (*s == '.' && s[1] >= '0' && s[1] <= '9') v += s[1] - '0';
+    return neg ? -v : v;
+}
+static u64 gps_unix(const char *d, const char *t)        /* ddmmyy + hhmmss -> Unix seconds, 0 = not usable */
+{
+    for (int i = 0; i < 6; i++) if (d[i] < '0' || d[i] > '9' || t[i] < '0' || t[i] > '9') return 0;
+    int dd = (d[0] - '0') * 10 + d[1] - '0', mo = (d[2] - '0') * 10 + d[3] - '0', y = 2000 + (d[4] - '0') * 10 + d[5] - '0';
+    int hh = (t[0] - '0') * 10 + t[1] - '0', mi = (t[2] - '0') * 10 + t[3] - '0', ss = (t[4] - '0') * 10 + t[5] - '0';
+    if (y < 2024 || mo < 1 || mo > 12 || dd < 1 || dd > 31 || hh > 23 || mi > 59 || ss > 60) return 0;
+    y -= mo <= 2;                                         /* days from civil (H. Hinnant) */
+    long era = y / 400, yoe = y - era * 400, doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + dd - 1;
+    long doe = yoe * 365 + yoe / 4 - yoe / 100 + doy, days = era * 146097 + doe - 719468;
+    return (u64)days * 86400 + (u64)(hh * 3600 + mi * 60 + ss);
+}
+
+static void gps_line(const char *l)
+{
+    char b[140], *f[22];
+    int nf = 0, n = 0;
+    while (*l == ' ') l++;
+    for (; l[n] && n < (int)sizeof(b) - 1; n++) b[n] = l[n];
+    b[n] = 0;
+    f[nf++] = b;
+    for (char *p = b; *p && nf < 22; p++) if (*p == ',') { *p = 0; f[nf++] = p + 1; }
+    int k = -1;
+    for (int i = 0; i + 3 < nf; i++)
+        if (f[i][0] >= '0' && f[i][0] <= '9' && (f[i + 1][0] == 'N' || f[i + 1][0] == 'S') && !f[i + 1][1] &&
+            f[i + 2][0] >= '0' && f[i + 2][0] <= '9' && (f[i + 3][0] == 'E' || f[i + 3][0] == 'W') && !f[i + 3][1]) { k = i; break; }
+    int sats = 0;
+    if (k >= 4) for (int i = 1; i < k && i < 4; i++) { int v = 0; for (const char *s = f[i]; *s >= '0' && *s <= '9'; s++) v = v * 10 + (*s - '0'); sats += v; }
+    if (k < 0) { GL(); g_fix = 0; if (sats) g_sats = sats; GU(); return; }   /* no fix yet: all fields empty */
+    int id = 0; while (f[k][id] >= '0' && f[k][id] <= '9') id++;
+    int ddmm = id >= 3;                                   /* 4827.1 = ddmm, 48.45 = degrees */
+    long la = gps_deg(f[k], ddmm), lo = gps_deg(f[k + 2], ddmm);
+    if (f[k + 1][0] == 'S') la = -la;
+    if (f[k + 3][0] == 'W') lo = -lo;
+    if (la > 90000000 || la < -90000000 || lo > 180000000 || lo < -180000000 || (!la && !lo)) return;
+    u64 ux = k + 5 < nf ? gps_unix(f[k + 4], f[k + 5]) : 0;
+    int alt = k + 6 < nf ? gps_num10(f[k + 6]) : 0;
+    int kmh = k + 7 < nf ? gps_num10(f[k + 7]) * 1852 / 1000 : 0;   /* knots -> km/h */
+    u64 t = timer_us();
+    GL();
+    long dla = la - g_lat, dlo = lo - g_lon;
+    if (dla < 0) dla = -dla;
+    if (dlo < 0) dlo = -dlo;
+    int moved = !g_fix_us || dla > 200 || dlo > 300;      /* about 20 m */
+    g_lat = la; g_lon = lo; g_alt_dm = alt; g_kmh10 = kmh; g_unix = ux; g_fix_us = t;
+    if (sats) g_sats = sats;
+    if (!g_fix) kprintf("\n[GPS] position found ('gps')\n");
+    g_fix = 1; g_fixes++;
+    static u64 mq_at;
+    if (moved || t - mq_at > 60000000) { g_mq = 1; mq_at = t; }
+    GU();
+    /* the clock: GPS time when nothing better set it (NTP and DCF77 win), at most once an hour */
+    int how = clock_how();
+    if (ux && how != 1 && how != 4 && (!g_set_us || t - g_set_us > 3600000000ULL)) {
+        u64 now = clock_now();
+        if (!now || how != 5 || now + 2 < ux || now > ux + 2) { clock_set_time(ux, 5); g_set_us = t; }
+    }
+}
+
+static int gps_put(char *o, int n, int max, long micro)  /* -17.106543 */
+{
+    char t[16]; int k = 0;
+    if (micro < 0) { if (n < max - 1) o[n++] = '-'; micro = -micro; }
+    long ip = micro / 1000000, fp = micro % 1000000;
+    do t[k++] = (char)('0' + ip % 10); while ((ip /= 10));
+    while (k && n < max - 1) o[n++] = t[--k];
+    if (n < max - 1) o[n++] = '.';
+    for (long d = 100000; d && n < max - 1; d /= 10) o[n++] = (char)('0' + fp / d % 10);
+    o[n] = 0;
+    return n;
+}
+
+/* any core: 1 = a fix not older than 60 s; lat / lon micro degrees */
+int modem_gps(long *lat, long *lon, int *alt_dm, int *kmh10, int *sats, int *age_s)
+{
+    GL();
+    int ok = g_fix && g_fix_us && timer_us() - g_fix_us < 60000000;
+    if (lat) *lat = g_lat;
+    if (lon) *lon = g_lon;
+    if (alt_dm) *alt_dm = g_alt_dm;
+    if (kmh10) *kmh10 = g_kmh10;
+    if (sats) *sats = g_sats;
+    if (age_s) *age_s = g_fix_us ? (int)((timer_us() - g_fix_us) / 1000000) : -1;
+    GU();
+    return ok;
+}
+int modem_gps_on(void) { return on && gps_on && !gps_bad; }
+
+/* a link for an SMS: https://maps.google.com/?q=48.452058,17.106543 ; 0 = no position */
+int modem_gps_link(char *o, int max)
+{
+    long la, lo;
+    if (!modem_gps(&la, &lo, 0, 0, 0, 0) || max < 60) { if (max) o[0] = 0; return 0; }
+    int n = 0;
+    for (const char *s = "https://maps.google.com/?q="; *s; s++) o[n++] = *s;
+    n = gps_put(o, n, max, la); o[n++] = ','; n = gps_put(o, n, max, lo);
+    return n;
+}
+
+/* {"latitude":48.452058,"longitude":17.106543,"altitude":150.4,"speed":0.0,"satellites":14,"age":2,"fix":true} */
+int modem_gps_json(char *o, int max)
+{
+    long la, lo; int alt, kmh, sats, age, n = 0;
+    int ok = modem_gps(&la, &lo, &alt, &kmh, &sats, &age);
+    #define GJ(s) do { const char *s_ = (s); while (*s_ && n < max - 1) o[n++] = *s_++; } while (0)
+    #define GN(v) do { char t_[12]; int k_ = 0; long v_ = (v); if (v_ < 0) { GJ("-"); v_ = -v_; } do t_[k_++] = (char)('0' + v_ % 10); while ((v_ /= 10)); while (k_ && n < max - 1) o[n++] = t_[--k_]; } while (0)
+    GJ("{\"fix\":"); GJ(ok ? "true" : "false");
+    if (age >= 0) {
+        GJ(",\"latitude\":"); n = gps_put(o, n, max, la); GJ(",\"longitude\":"); n = gps_put(o, n, max, lo);
+        GJ(",\"altitude\":"); GN(alt / 10); GJ("."); GN((alt < 0 ? -alt : alt) % 10);
+        GJ(",\"speed\":"); GN(kmh / 10); GJ("."); GN(kmh % 10);
+        GJ(",\"age\":"); GN(age);
+    }
+    GJ(",\"satellites\":"); GN(sats); GJ(",\"gps_accuracy\":15}");
+    #undef GJ
+    #undef GN
+    o[n] = 0;
+    return n;
+}
+
+/* core 1 (mqtt.c): the next position to publish as <base>/gps */
+int modem_gps_mqtt_next(char *sub, int smax, char *pl, int pmax, int *retain)
+{
+    if (!g_mq || smax < 4 || pmax < 160) return 0;
+    g_mq = 0;
+    sub[0] = 'g'; sub[1] = 'p'; sub[2] = 's'; sub[3] = 0;
+    modem_gps_json(pl, pmax);
+    *retain = 1;
+    return 1;
+}
+void modem_gps_resend(void) { if (g_fix_us) g_mq = 1; }
 
 /* ---------------- what the modem says ---------------- */
 
@@ -240,6 +416,12 @@ static void job_end(int ok)
             at("AT", P_PROBE, 600);
         } else if (cur.purpose == P_CSQ || cur.purpose == P_CREG) {
             if (++misses >= 3) { kprintf("\n[MODEM] no answer - starting again\n"); misses = 0; start(); }
+        } else if (cur.purpose == P_CEREG) { no_cereg = 1; ereg = -1; lasterr[0] = 0;   /* a 2G modem: no such command */
+        } else if (cur.purpose == P_GPSPWR) {
+            if (!gps_old) { gps_old = 1; next_gps = 0; }   /* no CGNSSPWR: the SIM7600 way */
+            else { gps_bad = 1; kprintf("\n[MODEM] this modem has no GPS (no AT+CGNSSPWR / AT+CGPS)\n"); }
+            lasterr[0] = 0;
+        } else if (cur.purpose == P_GPS) { lasterr[0] = 0;
         } else if (cur.purpose == P_RAW) kprintf("[MODEM] %s\n", lasterr[0] ? lasterr : "no answer");
         return;
     }
@@ -254,10 +436,15 @@ static void job_end(int ok)
         init_cmds();
         break;
     case P_IPR:
-        at("AT&W", P_NONE, 1000);
         baud = 9600;
         uart_modem_baud(9600);                            /* the modem changes speed after the OK */
+        at("AT+IPREX=9600", P_NONE, 1000);                /* SIMCom LTE (A7670 / SIM7600): this one is kept over a power cycle */
+        at("AT&W", P_NONE, 1000);
         at("AT", P_PROBE, 600);
+        break;
+    case P_GPSPWR: gps_state = 1; break;
+    case P_GPS:
+        for (int i = 0; i < rn; i++) if (!strncmp(rbuf[i], "+CGNSSINFO:", 11) || !strncmp(rbuf[i], "+CGPSINFO:", 10)) gps_line(strchr(rbuf[i], ':') + 1);
         break;
     case P_ATI:
         for (int i = 0; i < rn; i++) if (rbuf[i][0] && strcmp(rbuf[i], "ATI")) { scopy(model, rbuf[i], sizeof(model)); break; }
@@ -285,10 +472,12 @@ static void job_end(int ok)
         }
         break;
     case P_CREG:
+    case P_CEREG:
         for (int i = 0; i < rn; i++) if (!strncmp(rbuf[i], "+CREG:", 6) || !strncmp(rbuf[i], "+CEREG:", 7)) {
             const char *p = strchr(rbuf[i], ',');
-            if (p) reg = p[1] - '0';
+            if (p) { if (rbuf[i][2] == 'E') ereg = p[1] - '0'; else creg = p[1] - '0'; }
         }
+        reg = (creg == 1 || creg == 5) ? creg : (ereg == 1 || ereg == 5) ? ereg : creg >= 0 ? creg : ereg;
         break;
     case P_COPS:
         for (int i = 0; i < rn; i++) if (!strncmp(rbuf[i], "+COPS:", 6)) {
@@ -363,13 +552,25 @@ static void sms_in(const char *from, const char *text)
     kprintf("\n[MODEM] SMS from %s%s: %s\n", from, known ? "" : " (not in the list - ignored)", text);
     if (!known || !cmds) return;
     char reply[160];
+    char w0[8]; int wn = 0;
+    for (const char *p = text; *p == ' '; p++) text = p + 1;
+    for (const char *p = text; *p && *p != ' ' && wn < 7; p++) w0[wn++] = *p >= 'a' && *p <= 'z' ? (char)(*p - 32) : *p;
+    w0[wn] = 0;
+    if (!strcmp(w0, "GPS") || !strcmp(w0, "WHERE") || !strcmp(w0, "POLOHA") || !strcmp(w0, "KDE")) {   /* 0.158 */
+        if (!modem_gps_link(reply, sizeof(reply))) {
+            int sats = 0; modem_gps(0, 0, 0, 0, &sats, 0);
+            scopy(reply, !gps_on ? "RoboOS: GPS is off ('gps on')" : gps_bad ? "RoboOS: this modem has no GPS" : sats ? "RoboOS: no GPS position yet (satellites in view)" : "RoboOS: no GPS position yet (antenna? sky?)", sizeof(reply));
+        }
+        push(J_SMS, P_NONE, from, reply, 60000);
+        return;
+    }
     alarm_sms_cmd(text, from, reply, sizeof(reply));
     push(J_SMS, P_NONE, from, reply, 60000);
 }
 
 /* ---------------- the loop (core 0) ---------------- */
 
-static char lb[120];
+static char lb[160];
 static int ll;
 static u64 next_check;
 
@@ -427,7 +628,13 @@ void modem_poll(void)
         next_check = t + 30000000;
         at("AT+CSQ", P_CSQ, 2000);
         at("AT+CREG?", P_CREG, 2000);
+        if (!no_cereg) at("AT+CEREG?", P_CEREG, 2000);
         at("AT+COPS?", P_COPS, 10000);
+    }
+    if (ready && gps_on && !gps_bad && t >= next_gps) {    /* 0.158: GPS - power it once, then ask every 5 s */
+        next_gps = t + 5000000;
+        if (!gps_state) at(gps_old ? "AT+CGPS=1" : "AT+CGNSSPWR=1", P_GPSPWR, 10000);
+        else at(gps_old ? "AT+CGPSINFO" : "AT+CGNSSINFO", P_GPS, 3000);
     }
     /* calls in an alarm: one number after the other, 25 s each */
     if (hang_at && t >= hang_at) { hang_at = 0; at("ATH", P_NONE, 5000); call_next = t + 3000000; }
@@ -454,6 +661,7 @@ void modem_event(int kind, const char *text)
     m[n++] = ':'; m[n++] = ' ';
     for (const char *p = text; *p && n < 159; p++) m[n++] = *p;
     m[n] = 0;
+    if (kind == 1 && n < 100) { char lk[64]; if (modem_gps_link(lk, sizeof(lk))) { m[n++] = ' '; for (const char *p = lk; *p && n < 159; p++) m[n++] = *p; m[n] = 0; } }   /* 0.158: where */
     if ((kind == 1 && sms_alarm) || (kind == 2 && sms_arm) || (kind == 3 && sms_disarm) || kind == 4)
         for (int i = 0; i < nn; i++) push(J_SMS, P_NONE, nums[i], m, 60000);
     if (kind == 1 && do_call) { call_idx = 0; call_next = timer_us() + 2000000; }
@@ -471,6 +679,7 @@ int modem_info(char *b, int max)
     if (csq < 99) { char d[16]; int v = -113 + 2 * csq, k = 0; char r[8]; int x = -v;
         d[k++] = ','; d[k++] = ' '; d[k++] = '-'; int q = 0; do { r[q++] = (char)('0' + x % 10); x /= 10; } while (x);
         while (q) d[k++] = r[--q]; d[k] = 0; A(d); A(" dBm"); }
+    if (ereg == 1 || ereg == 5) A(", LTE");
     if (reg == 1) A(", home network"); else if (reg == 5) A(", roaming"); else if (reg == 2) A(", searching");
     else if (reg == 3) A(", REFUSED by the network"); else if (reg == 0) A(", not registered");
     if (lasterr[0]) { A(" - "); A(lasterr); }
@@ -492,9 +701,45 @@ static void show(void)
     kprintf("  numbers:");
     for (int i = 0; i < nn; i++) kprintf(" %s", nums[i]);
     kprintf("%s\n", nn ? "" : " none ('modem number add +421...')");
-    kprintf("  SMS on alarm %s, arm %s, disarm %s; call on alarm %s; SMS commands %s (ARM/HOME/DISARM <code>, STATUS)\n",
+    kprintf("  SMS on alarm %s, arm %s, disarm %s; call on alarm %s; SMS commands %s (ARM/HOME/DISARM <code>, STATUS, GPS)\n",
             sms_alarm ? "on" : "off", sms_arm ? "on" : "off", sms_disarm ? "on" : "off", do_call ? "on" : "off", cmds ? "on" : "off");
+    if (on && gps_on) gps_show();
+    else kprintf("  GPS of an LTE module: 'gps on'\n");
     if (!on) kprintf("  wiring: modem RX <- pin 8 (GPIO14), modem TX -> pin 10 (GPIO15), GND; the modem's own 3.7-4.2 V / 2 A supply\n");
+}
+
+static void gps_show(void)
+{
+    long la, lo; int alt, kmh, sats, age;
+    int ok = modem_gps(&la, &lo, &alt, &kmh, &sats, &age);
+    if (!on) { kprintf("GPS: the modem is off ('modem on')\n"); return; }
+    if (!gps_on) { kprintf("GPS: off ('gps on' - needs an LTE module with GNSS, e.g. A7670E, and its GNSS antenna)\n"); return; }
+    if (gps_bad) { kprintf("GPS: this modem has no GPS\n"); return; }
+    if (age < 0) { kprintf("GPS: %s, no position yet, satellites %d (the first fix takes 1-5 minutes under open sky)\n", gps_state ? "searching" : "starting", sats); return; }
+    char a[20], b[20];
+    gps_put(a, 0, sizeof(a), la); gps_put(b, 0, sizeof(b), lo);
+    kprintf("GPS: %s%s, %s  altitude %d m, speed %d.%d km/h, satellites %d, %d s ago, %u fixes\n", ok ? "" : "(old) ", a, b, alt / 10, kmh / 10, kmh % 10, sats, age, g_fixes);
+    kprintf("     https://maps.google.com/?q=%s,%s\n", a, b);
+    if (g_unix) { char tb[32]; clock_format(tb, g_unix + (u64)age, 1); kprintf("     GPS time %s%s\n", tb, clock_how() == 5 ? " (the clock is set from it)" : ""); }
+}
+
+void gps_cmd(int argc, char **argv)
+{
+    if (!loaded) load();
+    if (argc > 1 && (!strcmp(argv[1], "on") || !strcmp(argv[1], "off"))) {
+        gps_on = argv[1][1] == 'n';
+        if (!gps_on && on && gps_state) at(gps_old ? "AT+CGPS=0" : "AT+CGNSSPWR=0", P_NONE, 5000);
+        gps_state = 0; gps_bad = 0; next_gps = 0;
+        GL(); g_fix = 0; GU();
+        kprintf(save() ? "(not saved: no SD card?)\n" : "(saved in /MODEM.TXT)\n");
+        if (gps_on && !on) kprintf("the modem itself is off: 'modem on'\n");
+    } else if (argc > 1) {
+        kprintf("gps            the position (latitude, longitude, altitude, speed, satellites, map link)\n"
+                "gps on | off   the GPS / GNSS receiver of the LTE modem (A7670E, SIM7600; needs 'modem on')\n"
+                "also: SMS 'GPS' from a listed number -> a map link back; MQTT <base>/gps; GET /api/gps\n");
+        return;
+    }
+    gps_show();
 }
 
 void modem_cmd(int argc, char **argv)
@@ -565,7 +810,7 @@ void modem_cmd(int argc, char **argv)
                 "       modem sms <n> <text>        send an SMS (test)\n"
                 "       modem call <n> | hangup     call (test)\n"
                 "       modem at <command>          any AT command, the answer is printed\n"
-                "  SMS commands from the listed numbers: ARM <code>, HOME <code>, DISARM <code>, STATUS, HELP\n", MAXNUM);
+                "  SMS commands from the listed numbers: ARM <code>, HOME <code>, DISARM <code>, STATUS, GPS, HELP\n", MAXNUM);
         return;
     }
     if (changed) kprintf(save() ? "(not saved: no SD card?)\n" : "(saved in /MODEM.TXT)\n");

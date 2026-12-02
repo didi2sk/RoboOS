@@ -584,6 +584,14 @@ logged_in:;
         put("}\n");
         return olen;
     }
+    if (!strcmp(path, "/api/gps")) {                      /* 0.158: the LTE modem's GPS */
+        if (!get) return fail(405, "use GET");
+        char gj[200];
+        modem_gps_json(gj, sizeof(gj));
+        head(200);
+        put("{\"ok\":true,\"enabled\":"); put(modem_gps_on() ? "true" : "false"); put(",\"gps\":"); put(gj); put("}\n");
+        return olen;
+    }
     if (!strcmp(path, "/api/sensors")) {                  /* 0.82: the I2C sensors (read here, on core 1 - like MQTT) */
         if (!get) return fail(405, "use GET");
         struct sensor_values v;

@@ -322,6 +322,25 @@ static void ha_pwm(void)
     pwm_mqtt_resend();
 }
 
+/* 0.158: the LTE modem's GPS as a device tracker (latitude / longitude from the attributes of <base>/gps) */
+static void ha_gps(void)
+{
+    char t[128], node[40];
+    int n = 0;
+    for (const char *s = net_name(); *s && n < 39; s++) node[n++] = (*s == '-' || *s == '.') ? '_' : *s;
+    node[n] = 0;
+    jn = 0;
+    ja("homeassistant/device_tracker/"); ja(node); ja("/gps/config");
+    memcpy(t, js, (size_t)jn + 1);
+    jn = 0;
+    if (modem_gps_on()) {
+        ja("{\"name\":\"Position\",\"json_attributes_topic\":\""); ja(base); ja("/gps\",\"source_type\":\"gps\",\"icon\":\"mdi:crosshairs-gps\",\"unique_id\":\""); ja(node); ja("_gps\"");
+        ha_dev(node);
+    }
+    publish_raw(t, js, jn, 1);
+    modem_gps_resend();
+}
+
 static void ha_alarm_step(void)
 {
     char t[128], node[40], nm[24];
@@ -380,6 +399,7 @@ static void ha_discovery(void)
     ha_alarm();
     ha_lock();
     ha_pwm();
+    ha_gps();
     alarm_mqtt_resend();
     ha_one("cpu", "CPU temperature", "\\u00b0C", "temperature");
     if (h & 1) ha_one("temp", "Temperature", "\\u00b0C", "temperature");
@@ -617,7 +637,7 @@ void mqtt_poll(int have_ip)
     case M_UP:
         if (now - last_rx > (KEEPALIVE + KEEPALIVE / 2) * 1000000ULL) { drop("broker silent (keep-alive)", 1); return; }
         if (big_on) { big_pump(); return; }               /* the photo first */
-        if (rediscover) { rediscover = 0; if (discovery) { ha_camera(); ha_alarm(); ha_lock(); ha_pwm(); } alarm_mqtt_resend(); lock_mqtt_resend(); pwm_mqtt_resend(); }
+        if (rediscover) { rediscover = 0; if (discovery) { ha_camera(); ha_alarm(); ha_lock(); ha_pwm(); ha_gps(); } alarm_mqtt_resend(); lock_mqtt_resend(); pwm_mqtt_resend(); }
         if (now - last_tx > (KEEPALIVE / 2) * 1000000ULL) { txn = 5; send_packet(0xC0); }   /* PINGREQ */
         if (interval > 0 && now >= next_state) { publish_state(); next_state = now + (u64)interval * 1000000; }
         { struct ble_th b; if (bt_ble_next(&b)) ble_publish(&b); }   /* Bluetooth thermometers, one per poll */
@@ -626,7 +646,8 @@ void mqtt_poll(int have_ip)
             else { static char ap[600]; char as[32]; int rt = 0;
                    if (alarm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
                    else if (lock_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
-                   else if (pwm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt); }
+                   else if (pwm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
+                   else if (modem_gps_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt); }
         }
         return;
     }

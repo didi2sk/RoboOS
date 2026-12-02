@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.157**
+Aktuálna verzia: **0.158**
 
 ## Podporované dosky
 
@@ -550,6 +550,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.155: hardvérové PWM výstupy (`pwm`, posuvník na `/pins`, MQTT / stmievateľné svetlo v Home Assistant) na GPIO12 / 13 / 18 / 19 - OUT3 na IoT shielde vie stmievať LED pásik; PWM blok zdieľa so zvukom na jacku.
 0.156: dotyková klávesnica TTP229-BSF (16 kapacitných plôšok, dvojvodičová sériová linka - nie I2C): `alarm keypad touch [scl sdo]`, funguje pre alarm, prístupový systém aj terminály; `alarm keypad test` ukáže plôšky.
 0.157: klávesnica / dotyková plocha ako zvonček (`doorbell touch any|smart`): dotyk návštevy zazvoní (gong, fotka, MQTT), kto pozná kód, ho jednoducho zadá; `smart` pri zadávaní kódu nezvoní.
+0.158: LTE modem SIMCom A7670E (a SIM7600): registrácia v LTE (CEREG), rýchlosť uložená cez AT+IPREX a jeho **GPS** - `gps`, odkaz na mapu cez SMS (`GPS`), poloha v poplachovej SMS, MQTT `<base>/gps` + sledovanie polohy v Home Assistant, `GET /api/gps`, čas z GPS.
 0.143: OPRAVA Pi 3B+: priamo s doskou na 100 Mbit (Pi 3B) hlásil `link up, 1000 Mbit` a nastavil MAC na 1000, hoci kábel bežal na 100 = nič neprešlo; 1000 sa teraz berie, len keď prijímače 1000BASE-T hlásia OK.
 0.142: Pi 3B+: LED na sieťovom konektore sa zapnú (RoboOS ich nikdy nezapínal); `net` ukáže, čo vidí PHY (linka, auto-negotiation, čo ponúka druhá strana, 1000 Mbit).
 0.141: OPRAVA: kým išla prevádzka cez WiFi, zapojený kábel sa nikdy nezistil (linka sa kontrolovala len pri čítaní rámcov z kábla) - preto kábel + WiFi (0.140) kábel nepoužil.
@@ -719,6 +720,26 @@ naučiť kartu, vypnúť, zmazať), záznam a všetky nastavenia. API: `GET /api
 `{"cmd":"learn","name":"robo"}` / `{"cmd":"set","key":"open","value":"5"}` (admin). Home Assistant (MQTT discovery):
 entita zámku (odomknúť = otvoriť), entita udalostí (granted / denied / button / forced / held, s menom) a dverový
 kontakt. Nastavenia v `/LOCK.TXT`, záznam v `/LOCK.LOG` (posledných 100 riadkov).
+
+### LTE modem A7670E s GPS (0.158)
+
+Doska SIMCom **A7670E** (LTE Cat-1 so záložným GSM, piny 5V GND RX TX PWR VBAT) funguje pre SMS a volania alarmu
+rovnako ako SIM800L - `modem on` ju nájde na 115200 baud a natrvalo prepne na 9600. Zapojenie: **5V** dosky -> pin 2
+alebo 4 na Pi, **GND** -> pin 6, **TX** dosky -> pin 10 (GPIO15), **RX** dosky -> pin 8 (GPIO14); antény LTE a GNSS
+do ich konektorov. V špičkách berie až 2 A: treba dobrý 5 V zdroj (alebo vlastný). Volania potrebujú VoLTE / 2G od
+operátora; SMS fungujú všade.
+
+```
+gps on            zapne GPS / GNSS prijímač modulu (uloží sa)      gps off
+gps               zemepisná šírka, dĺžka, výška, rýchlosť, družice, odkaz na mapu, čas z GPS
+```
+
+Prvá poloha trvá 1-5 minút s GNSS anténou pod holým nebom. Potom:
+
+- SMS `GPS` (alebo `KDE`, `POLOHA`) z čísla v zozname -> späť príde odkaz na mapu; odkaz je aj v poplachovej SMS,
+- MQTT `<base>/gps` (JSON latitude / longitude / altitude / speed / satellites) a v Home Assistant **sledovanie
+  polohy** "Position" (doska sa ukáže na mape), `GET /api/gps`,
+- hodiny sa nastavia z GPS, keď nie je NTP (netreba žiadnu sieť).
 
 ### Klávesnica ako zvonček - skrytá klávesnica (0.157)
 
