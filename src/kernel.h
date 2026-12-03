@@ -393,7 +393,7 @@ void hue_poll(void);                           /* core 0, con_trygetc */
 void hue_poll1(int up);                        /* core 1, ip_poll */
 int  hue_enabled(void);
 int  hue_match(const char *method, const char *path);
-int  hue_http(const char *method, const char *path, const char *body, char *out, int max, int *xml);
+int  hue_http(const char *method, const char *path, const char *body, const char *from, char *out, int max, int *xml);
 const char *hue_pin_use(int g);
 const char *hue_cmd(const char *cmd, int id, int gpio, const char *name, int dim, int inv, int en_v, int rest_v, int on_v, int bri_v, int force);
 int  hue_cfg_json(char *o, int max);

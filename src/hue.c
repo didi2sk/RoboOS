@@ -26,6 +26,9 @@ struct hl { int gpio; char name[24]; u8 dim, inv, on, bri; };      /* gpio < 0 =
 static struct hl L[HMAX];
 static volatile int en;
 static int restore = 1, dirty, loaded;
+static int btn_pin = -1, btn_id;                     /* 0.163: a push button on a GPIO (to GND): short press = toggle, long = dim */
+/* what Alexa did last (shown by `hue`, for photos when she does not find the board) */
+static struct { char ms_ip[16], rq_ip[16], rq_path[56], rq_m[5]; u64 ms_at, rq_at; int ms_n, rq_n; } dg;
 static u64 save_at;
 static char bridge[24];
 static volatile u8 lk;
@@ -119,6 +122,7 @@ void hue_boot(void)
         if (!strncmp(p, "state ", 6)) en = !strncmp(p + 6, "on", 2);
         else if (!strncmp(p, "restore ", 8)) restore = !strncmp(p + 8, "on", 2);
         else if (!strncmp(p, "bridge ", 7)) clean_name(bridge, p + 7);
+        else if (!strncmp(p, "button ", 7)) { const char *q = p + 7; int g = num(&q); int id = num(&q); if (g >= 2 && g <= 27) { btn_pin = g; btn_id = id > HMAX ? 0 : id; } }
         else if (!strncmp(p, "light ", 6)) {
             const char *q = p + 6;
             int g = num(&q), dim, inv, on, bri;
@@ -144,6 +148,7 @@ void hue_boot(void)
         p = nx;
     }
     if (en) for (int i = 0; i < HMAX; i++) apply(&L[i]);        /* the lights come back as they were (or off) */
+    if (btn_pin >= 0) { gpio_func(btn_pin, 0); gpio_pull(btn_pin, 2); }
 }
 
 static void save(void)
@@ -154,6 +159,7 @@ static void save(void)
     ws(&w, en ? "state on\r\n" : "state off\r\n");
     ws(&w, restore ? "restore on\r\n" : "restore off\r\n");
     if (bridge[0]) { ws(&w, "bridge "); ws(&w, bridge); ws(&w, "\r\n"); }
+    if (btn_pin >= 0) { ws(&w, "button "); wi(&w, btn_pin); wc(&w, ' '); wi(&w, btn_id); ws(&w, "\r\n"); }
     for (int i = 0; i < HMAX; i++) if (L[i].gpio >= 0) {
         ws(&w, "light "); wi(&w, L[i].gpio);
         ws(&w, L[i].dim ? " dim " : " onoff "); ws(&w, L[i].inv ? "inv " : "- ");
@@ -163,9 +169,49 @@ static void save(void)
     if (fat_mounted()) fat_write_file("/HUE.TXT", b, (u32)w.n);
 }
 
+static const char *light_cmd(const char *cmd, int id, int gpio, const char *name, int dim, int inv, int en_v, int rest_v, int on_v, int bri_v, int force)
+{ return hue_cmd(cmd, id, gpio, name, dim, inv, en_v, rest_v, on_v, bri_v, force); }
+
+/* the push button: 10 ms scan, 3 equal samples; short press = toggle (id 0 = all lights), held > 0.6 s on a dimmable light = ramp up / down */
+static void button_poll(void)
+{
+    static u64 next, down_at, ramp_at;
+    static int cnt, pressed, ramped, dir = 1;
+    if (btn_pin < 0) return;
+    u64 t = timer_us();
+    if (t < next) return;
+    next = t + 10000;
+    int lvl = gpio_get(btn_pin) == 0;
+    if (lvl != pressed) {
+        if (++cnt < 3) return;
+        cnt = 0; pressed = lvl;
+        if (pressed) { down_at = t; ramped = 0; ramp_at = 0; return; }
+        if (ramped) { dir = -dir; return; }                        /* the next hold goes the other way */
+        if (!en) return;
+        if (btn_id > 0) {
+            if (L[btn_id - 1].gpio >= 0) light_cmd("light", btn_id, 0, 0, 0, 0, -1, -1, L[btn_id - 1].on ? 0 : 1, -1, 0);
+        } else {
+            int any = 0;
+            for (int i = 0; i < HMAX; i++) if (L[i].gpio >= 0 && L[i].on) any = 1;
+            for (int i = 0; i < HMAX; i++) if (L[i].gpio >= 0) light_cmd("light", i + 1, 0, 0, 0, 0, -1, -1, any ? 0 : 1, -1, 0);
+        }
+        return;
+    }
+    cnt = 0;
+    if (pressed && en && btn_id > 0 && L[btn_id - 1].gpio >= 0 && L[btn_id - 1].dim && t - down_at > 600000 && t >= ramp_at) {
+        ramp_at = t + 60000;
+        int b = L[btn_id - 1].on ? L[btn_id - 1].bri : 1;
+        b += dir * 8;
+        if (b >= 254) { b = 254; dir = -1; } else if (b <= 1) { b = 1; dir = 1; }
+        light_cmd("light", btn_id, 0, 0, 0, 0, -1, -1, 1, b, 0);
+        ramped = 1;
+    }
+}
+
 /* core 0, con_trygetc */
 void hue_poll(void)
 {
+    button_poll();
     if (dirty && timer_us() >= save_at && !io_held()) { dirty = 0; save(); }
 }
 
@@ -174,6 +220,7 @@ int hue_enabled(void) { return en; }
 const char *hue_pin_use(int g)
 {
     static char b[40];
+    if (g == btn_pin) return "Hue button";
     for (int i = 0; i < HMAX; i++) if (L[i].gpio == g) {
         struct W w = { b, 0, sizeof(b) };
         ws(&w, "Hue light: "); ws(&w, L[i].name);
@@ -198,6 +245,17 @@ const char *hue_cmd(const char *cmd, int id, int gpio, const char *name, int dim
             en = en_v;
             if (en) { LK(); struct hl c[HMAX]; for (int i = 0; i < HMAX; i++) c[i] = L[i]; UK(); for (int i = 0; i < HMAX; i++) apply(&c[i]); }
         }
+        touch();
+        return 0;
+    }
+    if (!strcmp(cmd, "button")) {                          /* gpio 0 = off; id 0 = all lights */
+        if (gpio == 0) { btn_pin = -1; touch(); return 0; }
+        if (gpio < 2 || gpio > 27) return "GPIO 2-27";
+        if (find_gpio(gpio) >= 0) return "this GPIO is already a light";
+        if (id < 0 || id > HMAX || (id > 0 && L[id - 1].gpio < 0)) return "no such light";
+        if (!force && gpio != btn_pin && pins_use(gpio, msg, sizeof(msg))) return msg;
+        btn_pin = gpio; btn_id = id;
+        gpio_func(gpio, 0); gpio_pull(gpio, 2);
         touch();
         return 0;
     }
@@ -408,8 +466,14 @@ int hue_match(const char *method, const char *path)
 }
 
 /* the answer body goes to out; *xml = 1 for /description.xml. Returns its length. */
-int hue_http(const char *method, const char *path, const char *body, char *out, int max, int *xml)
+int hue_http(const char *method, const char *path, const char *body, const char *from, char *out, int max, int *xml)
 {
+    LK();
+    for (int k = 0; k < 4; k++) dg.rq_m[k] = method[k]; dg.rq_m[4] = 0;
+    { int k = 0; for (; path[k] && k < (int)sizeof(dg.rq_path) - 1; k++) dg.rq_path[k] = path[k]; dg.rq_path[k] = 0; }
+    { int k = 0; for (; from[k] && k < (int)sizeof(dg.rq_ip) - 1; k++) dg.rq_ip[k] = from[k]; dg.rq_ip[k] = 0; }
+    dg.rq_at = timer_us() / 1000000; dg.rq_n++;
+    UK();
     struct W w = { out, 0, max };
     int put = !strcmp(method, "PUT") || !strcmp(method, "POST");
     *xml = 0;
@@ -530,6 +594,7 @@ static void ssdp_recv(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_a
     pbuf_free(p);
     ss_heard++;
     if (!en || strncmp(b, "M-SEARCH", 8)) return;
+    LK(); ip4addr_ntoa_r(ip_2_ip4(addr), dg.ms_ip, sizeof(dg.ms_ip)); dg.ms_at = timer_us() / 1000000; dg.ms_n++; UK();
     if (has(b, "ssdp:all")) {
         ssdp_reply(addr, port, "upnp:rootdevice", 1);
         ssdp_reply(addr, port, "urn:schemas-upnp-org:device:basic:1", 1);
@@ -615,6 +680,17 @@ void hue_shell(int argc, char **argv)
         kprintf(e ? "%s\n" : "added\n", e);
         return;
     }
+    if (argc >= 3 && !strcmp(argv[1], "button")) {                          /* hue button <gpio> [<light n>|all] | off */
+        int g = 0, id = 0, force = 0;
+        if (strcmp(argv[2], "off")) for (const char *q = argv[2]; *q >= '0' && *q <= '9'; q++) g = g * 10 + (*q - '0');
+        if (argc >= 4 && strcmp(argv[3], "all") && strcmp(argv[3], "force")) for (const char *q = argv[3]; *q >= '0' && *q <= '9'; q++) id = id * 10 + (*q - '0');
+        for (int i = 3; i < argc; i++) if (!strcmp(argv[i], "force")) force = 1;
+        const char *e = hue_cmd("button", id, g, 0, 0, 0, -1, -1, -1, -1, force);
+        if (e) kprintf("%s\n", e);
+        else if (g) kprintf("button on GPIO%d (to GND): short press toggles %s, hold dims a dimmable light\n", g, id ? "that light" : "all lights");
+        else kprintf("button off\n");
+        return;
+    }
     if (argc >= 3 && !strcmp(argv[1], "del")) { int id = 0; for (const char *q = argv[2]; *q >= '0' && *q <= '9'; q++) id = id * 10 + (*q - '0');
         const char *e = hue_cmd("del", id, 0, 0, 0, 0, -1, -1, -1, -1, 0); kprintf(e ? "%s\n" : "deleted\n", e); return; }
     if (argc >= 2 && !strcmp(argv[1], "shield")) {                        /* the IoT shield: OUT1 24, OUT2 25 (relays or MOSFETs), OUT3 12 (PWM), OUT4 16 */
@@ -636,11 +712,19 @@ void hue_shell(int argc, char **argv)
     kprintf("Hue bridge emulation (Alexa): %s, bridge name \"%s\", restore state at boot: %s\n", en ? "ON" : "off", bridge_name(), restore ? "yes" : "no");
     kprintf("  http://%s/hue = settings page; SSDP %s, multicast group %s, %d sent / %d heard\n", ip_address_str(),
             ssdp ? "listening" : "not started", joined ? "joined" : "not joined", ss_sent, ss_heard);
+    {
+        u32 now = (u32)(timer_us() / 1000000);
+        if (dg.ms_n) kprintf("  last Alexa search (M-SEARCH): %s, %u s ago, %d in all\n", dg.ms_ip, now - (u32)dg.ms_at, dg.ms_n);
+        else kprintf("  no M-SEARCH heard yet (Alexa has not searched, or multicast does not reach the board)\n");
+        if (dg.rq_n) kprintf("  last Hue request: %s %s from %s, %u s ago, %d in all\n", dg.rq_m, dg.rq_path, dg.rq_ip, now - (u32)dg.rq_at, dg.rq_n);
+        else kprintf("  no Hue request yet (Alexa has not opened /description.xml or /api)\n");
+    }
+    if (btn_pin >= 0) kprintf("  button: GPIO%d to GND -> %s\n", btn_pin, btn_id ? L[btn_id - 1].name : "all lights");
     int any = 0;
     for (int i = 0; i < HMAX; i++) if (L[i].gpio >= 0) {
         kprintf("  %d  GPIO%-2d  %-8s %s%s  %s\n", i + 1, L[i].gpio, L[i].dim ? "dimmable" : "on/off", L[i].on ? "ON " : "off", L[i].dim && L[i].on ? "" : "", L[i].name);
         any = 1;
     }
     if (!any) kprintf("  no lights yet: hue add <gpio> <name> [dim] [inv]  or  hue shield\n");
-    kprintf("  hue on|off | add <gpio> <name> [dim] [inv] [force] | del <n> | test <n> on|off|<percent> | name <bridge> | restore on|off | shield\n");
+    kprintf("  hue on|off | add <gpio> <name> [dim] [inv] [force] | del <n> | test <n> on|off|<percent> | name <bridge> | restore on|off | shield | button <gpio> [n|all] | button off\n");
 }
