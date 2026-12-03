@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.162**
+Current version: **0.163**
 
 ## Supported boards
 
@@ -558,6 +558,8 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.161: `wifi off` / `wifi on` (leave and stay off, also after a reboot: /WIFI.TXT keeps the network plus `off=1`; `wifi on` starts the chip and joins again; `wifi forget` still removes the network) and `net off` / `net on` (all network traffic stopped / restored, kept in /LINK.TXT).
 
 0.162: Philips Hue bridge emulation for Alexa (`hue`, page `/hue`, `/HUE.TXT`): the board answers Alexa's SSDP search (UDP multicast 239.255.255.250:1900, lwIP IGMP now on; the LAN9514 passes multicast, the WiFi firmware gets `allmulti`), serves `/description.xml` and the Hue API v1 on port 80 (the same web server). Every light is one GPIO output: on/off (relay or MOSFET, optionally inverted) or dimmable with hardware PWM (GPIO12/13/18/19; the shield's OUT3 = GPIO12). `hue shield` adds OUT1 24, OUT2 25, OUT3 12 (dimmer), OUT4 16; `hue add <gpio> <name> [dim] [inv]`, `hue test`, `/hue` web page (switch, dimmer slider, add, delete) and `GET/POST /api/hue` (admin). Up to 8 lights, state kept in /HUE.TXT (`restore`), group 0 = all lights. The Hue paths need no login (Alexa cannot send one), so it is off until `hue on`. Alexa app: Devices > + > Add device > Light > Philips Hue, or "Alexa, discover devices".
+
+0.163: Alexa lights, step 2: `hue button <gpio> [n|all]` = a push button (to GND, pull-up, debounced) next to the lights: a short press toggles one light (or all), holding it dims a dimmable light up and down (the next hold goes the other way); saved in /HUE.TXT as `button`. `hue` now also shows the last Alexa search (M-SEARCH, from which address, how long ago) and the last Hue request (method, path, address), so a photo tells at once whether Alexa reached the board at all.
 0.160: `rtc` - look at the DS3231 clock chip: its time next to the system time, the difference, whether the oscillator runs (battery), chip temperature; `rtc set` writes the system time into the chip, `rtc raw` dumps the registers. Test that it keeps the time: set it (NTP or `time set`), power off for a few minutes, boot with no network, `time`.
 0.159: `power` - is the 5 V supply good enough: the board's own under-voltage detector is read (dips below about 4.63 V are counted, a warning is printed), `power watch` follows it live; also in `GET /api/status`.
 0.143: FIX Pi 3B+: straight to a 100 Mbit board (Pi 3B) it said `link up, 1000 Mbit` and set its MAC to 1000 while the wire ran at 100 = nothing got through; 1000 is now taken only when the 1000BASE-T receivers report OK.

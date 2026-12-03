@@ -860,7 +860,7 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
         hb[bl] = 0;
         char hm[8];
         for (int k = 0; k < 7 && m[k]; k++) { hm[k] = m[k]; hm[k + 1] = 0; }
-        int n = hue_http(hm, hp, hb, c->req, HTTP_REQ, &hx);
+        int n = hue_http(hm, hp, hb, from, c->req, HTTP_REQ, &hx);
         stream_setup(c, hx ? "HTTP/1.0 200 OK\r\nContent-Type: text/xml\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
                            : "HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
                      c->req, (u32)n);
