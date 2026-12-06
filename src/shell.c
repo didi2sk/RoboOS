@@ -394,7 +394,7 @@ static void cmd_net(int argc, char **argv)
             io_lock(); link_set_lte(m); io_unlock();
             save_link();
         }
-        link_lte_status();
+        ip_lte_status();
         return;
     }
     if (argc > 1 && !strcmp(argv[1], "ip")) {             /* 0.140: TCP/IP on WiFi, the cable only for RoboOS messages */

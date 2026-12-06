@@ -135,29 +135,153 @@ void ip_prepare(void)
     cfg_loaded = 1;
 }
 
-/* 0.170: the address, "gateway" and DNS servers come from IPCP; mask 0.0.0.0 = every destination is on-link and
- * netdev.c answers all ARP requests (see lte_send) */
-static int was_lte;
-static void lte_address(void)
+/* ---- 0.171: LTE = its own lwIP interface (raw IP over PPP, no ARP) next to the LAN one ----
+ * The local subnet is routed to the LAN interface by its mask; only the DEFAULT route moves to LTE (no LAN, no
+ * internet through the LAN, or `net lte on`). An ICMP probe bound to the LAN interface tells whether the LAN has
+ * internet (1.1.1.1 / 8.8.8.8 every 10 s, 3 misses in a row = none). */
+static struct netif nif_lte;
+static int lte_is_up, dns_on_lte;
+static ip_addr_t dns_lan[2];
+
+static err_t lte_output(struct netif *n, struct pbuf *p, const ip4_addr_t *dst)
 {
-    unsigned char a[16];
-    ip4_addr_t ip, peer, mask;
-    if (!ppp_addr(a)) return;
-    if (use_dhcp) dhcp_stop(&nif);
-    IP4_ADDR(&ip, a[0], a[1], a[2], a[3]);
-    IP4_ADDR(&peer, a[4], a[5], a[6], a[7]);
-    ip4_addr_set_zero(&mask);
-    netif_set_addr(&nif, &ip, &mask, &peer);
-    for (int i = 0; i < 2; i++) {
-        const unsigned char *d = a + 8 + 4 * i;
-        if (d[0] | d[1] | d[2] | d[3]) {
-            ip_addr_t dd; ip4_addr_t d4;
-            IP4_ADDR(&d4, d[0], d[1], d[2], d[3]);
-            ip_addr_copy_from_ip4(dd, d4);
-            dns_setserver((u8_t)i, &dd);
+    static u8 f[1500];
+    (void)n; (void)dst;
+    if (p->tot_len > sizeof(f)) return ERR_IF;
+    pbuf_copy_partial(p, f, p->tot_len, 0);
+    tx_all++;
+    if (lte_ip_send(f, p->tot_len) < 0) { tx_err++; return ERR_IF; }
+    return ERR_OK;
+}
+
+static err_t lte_netif_init(struct netif *n)
+{
+    n->name[0] = 'p'; n->name[1] = 'p';
+    n->output = lte_output;
+    n->linkoutput = 0;
+    n->mtu = 1400;
+    n->hwaddr_len = 0;
+    n->flags = 0;
+    return ERR_OK;
+}
+
+#define PROBE_ID 0x4C54
+static struct raw_pcb *probe_pcb;
+static u16 probe_seq;
+static int probe_miss, probe_seen;                      /* unanswered in a row / ever answered since the LAN came up */
+static u64 probe_next;
+static volatile int probe_answered;
+
+static u8 probe_recv(void *arg, struct raw_pcb *pcb, struct pbuf *p, const ip_addr_t *addr)
+{
+    struct icmp_echo_hdr e;
+    u8 vhl;
+    (void)arg; (void)pcb; (void)addr;
+    if (p->tot_len < IP_HLEN) return 0;
+    pbuf_copy_partial(p, &vhl, 1, 0);
+    u16 hlen = (u16)((vhl & 0x0F) * 4);
+    if (p->tot_len < hlen + sizeof(e)) return 0;
+    pbuf_copy_partial(p, &e, sizeof(e), hlen);
+    if (e.type != ICMP_ER || e.id != lwip_htons(PROBE_ID)) return 0;
+    probe_answered = 1;
+    pbuf_free(p);
+    return 1;
+}
+
+static void probe_tick(int lan_usable)
+{
+    u64 now = timer_us();
+    if (!lan_usable || !link_lte_mode()) { probe_miss = 0; probe_seen = 0; probe_answered = 0; probe_next = 0; return; }
+    if (probe_answered) { probe_answered = 0; probe_miss = 0; probe_seen = 1; }
+    if (now < probe_next) return;
+    probe_next = now + 10000000ULL;
+    if (!probe_pcb) {
+        probe_pcb = raw_new(IP_PROTO_ICMP);
+        if (!probe_pcb) return;
+        raw_recv(probe_pcb, probe_recv, 0);
+        raw_bind(probe_pcb, IP_ADDR_ANY);
+    }
+    raw_bind_netif(probe_pcb, &nif);                    /* always through the LAN, whatever the default route is */
+    if (probe_seq) probe_miss++;
+    probe_seq++;
+    ip_addr_t dst;
+    IP_ADDR4(&dst, (probe_seq & 1) ? 1 : 8, (probe_seq & 1) ? 1 : 8, (probe_seq & 1) ? 1 : 8, (probe_seq & 1) ? 1 : 8);
+    struct pbuf *p = pbuf_alloc(PBUF_IP, sizeof(struct icmp_echo_hdr) + 8, PBUF_RAM);
+    if (!p) return;
+    struct icmp_echo_hdr *e = p->payload;
+    memset(e, 0, p->len);
+    e->type = ICMP_ECHO; e->id = lwip_htons(PROBE_ID); e->seqno = lwip_htons(probe_seq);
+    e->chksum = inet_chksum(e, p->len);
+    raw_sendto(probe_pcb, p, &dst);
+    pbuf_free(p);
+}
+
+static int lan_ok(void) { return !ip4_addr_isany_val(*netif_ip4_addr(&nif)) && netif_is_link_up(&nif); }
+static int inet_state(void) { return !lan_ok() ? -1 : probe_miss >= 3 ? 0 : probe_seen ? 1 : -1; }
+
+/* every ip_poll: bring the LTE interface up / down, pick the default route and the DNS order, hand packets in */
+static void lte_poll(void)
+{
+    int lan = lan_ok(), inet = inet_state();
+    probe_tick(lan);
+    lte_tick(inet);
+    int up = link_lte_up();
+    if (up && !lte_is_up) {
+        unsigned char a[16];
+        if (ppp_addr(a)) {
+            ip4_addr_t ip, peer, mask;
+            IP4_ADDR(&ip, a[0], a[1], a[2], a[3]);
+            IP4_ADDR(&peer, a[4], a[5], a[6], a[7]);
+            IP4_ADDR(&mask, 255, 255, 255, 255);
+            netif_set_addr(&nif_lte, &ip, &mask, &peer);
+            netif_set_up(&nif_lte);
+            netif_set_link_up(&nif_lte);
+            lte_is_up = 1;
+        }
+    } else if (!up && lte_is_up) {
+        ip4_addr_t z; ip4_addr_set_zero(&z);
+        netif_set_link_down(&nif_lte);
+        netif_set_down(&nif_lte);
+        netif_set_addr(&nif_lte, &z, &z, &z);
+        lte_is_up = 0;
+    }
+    int want = lte_is_up && link_lte_default(lan, inet);
+    if (want && netif_default != &nif_lte) {
+        netif_set_default(&nif_lte);
+        if (!dns_on_lte) {
+            unsigned char a[16];
+            dns_lan[0] = *dns_getserver(0); dns_lan[1] = *dns_getserver(1);
+            if (ppp_addr(a)) {
+                ip_addr_t d0, d1;
+                IP_ADDR4(&d0, a[8], a[9], a[10], a[11]); IP_ADDR4(&d1, a[12], a[13], a[14], a[15]);
+                if (a[8] | a[9] | a[10] | a[11]) dns_setserver(0, &d0);
+                if (a[12] | a[13] | a[14] | a[15]) dns_setserver((a[8] | a[9] | a[10] | a[11]) ? 1 : 0, &d1);
+                if ((a[8] | a[9] | a[10] | a[11]) && !(a[12] | a[13] | a[14] | a[15])) dns_setserver(1, &dns_lan[0]);
+            }
+            dns_on_lte = 1;
+        }
+    } else if (!want && netif_default != &nif) {
+        netif_set_default(&nif);
+        if (dns_on_lte) { dns_setserver(0, &dns_lan[0]); dns_setserver(1, &dns_lan[1]); dns_on_lte = 0; }
+    }
+    if (lte_is_up) {                                     /* packets from the cell network */
+        static u8 f[1500];
+        for (int i = 0; i < 4; i++) {
+            int n = lte_ip_recv(f, sizeof(f));
+            if (n <= 0) break;
+            rx_all++; rx_ip++;
+            struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)n, PBUF_POOL);
+            if (!p) break;
+            pbuf_take(p, f, (u16_t)n);
+            if (ip4_input(p, &nif_lte) != ERR_OK) pbuf_free(p);
         }
     }
 }
+
+void ip_lte_status(void) { link_lte_status(lan_ok(), inet_state()); }
+
+/* usable for the services (MQTT, NTP, PCO): LAN with an address, or LTE */
+static int net_ready(void) { return lan_ok() || lte_is_up; }
 
 static void start(void)
 {
@@ -168,6 +292,7 @@ static void start(void)
     netif_add(&nif, &a, &m, &g, 0, nif_init, ethernet_input);
     netif_set_default(&nif);
     netif_set_up(&nif);
+    { ip4_addr_t z; ip4_addr_set_zero(&z); netif_add(&nif_lte, &z, &z, &z, 0, lte_netif_init, ip4_input); }
     if (!use_dhcp && !ip4_addr_isany_val(d)) {
         ip_addr_t dd;
         ip_addr_copy_from_ip4(dd, d);
@@ -260,7 +385,7 @@ static void ntp_dns(const char *name, const ip_addr_t *a, void *arg)
 
 static void ntp_tick(void)
 {
-    if (ip4_addr_isany_val(*netif_ip4_addr(&nif)) || !netif_is_link_up(&nif)) return;
+    if (!net_ready()) return;
     u64 now = timer_us();
     int forced = clock_ntp_wanted();
     if (!forced && now < ntp_next) return;
@@ -291,21 +416,13 @@ void ip_poll(int notify)
         memcpy(nif.hwaddr, mac, 6);
         netif_set_link_down(&nif);
         etharp_cleanup_netif(&nif);
-        if (link_lte()) lte_address();                   /* 0.170: PPP gives the address, no DHCP over the cell link */
-        else {
-            if (was_lte) {
-                ip4_addr_t z; ip4_addr_set_zero(&z);
-                netif_set_addr(&nif, &z, &z, &z);
-                if (!use_dhcp) netif_set_addr(&nif, &cfg_a, &cfg_m, &cfg_g);
-            }
-            if (use_dhcp) { dhcp_release_and_stop(&nif); dhcp_start(&nif); }
-        }
-        was_lte = link_lte();
+        if (use_dhcp) { dhcp_release_and_stop(&nif); dhcp_start(&nif); }
         if (notify) { con_color(COL_CYAN); kprintf("\n[NET] now on %s\n", link_name()); con_color(COL_DEFAULT); }
     }
     int up = link_up();
     if (up && !netif_is_link_up(&nif)) netif_set_link_up(&nif);
     if (!up && netif_is_link_up(&nif)) netif_set_link_down(&nif);
+    lte_poll();
     sys_check_timeouts();
     if (upl.state == 3 && !upl.conn) {                   /* written, but the client is gone: still reboot if asked */
         if (upl.reboot && upl.code == 200) api_reboot_later(500);
@@ -314,8 +431,8 @@ void ip_poll(int notify)
     api_poll();
     http_cam_tick();
     ntp_tick();
-    mqtt_poll(!ip4_addr_isany_val(*netif_ip4_addr(&nif)) && netif_is_link_up(&nif));
-    pco_poll(!ip4_addr_isany_val(*netif_ip4_addr(&nif)) && netif_is_link_up(&nif));
+    mqtt_poll(net_ready());
+    pco_poll(net_ready());
     hue_poll1(!ip4_addr_isany_val(*netif_ip4_addr(&nif)) && netif_is_link_up(&nif));
 
     if (!ip4_addr_cmp(netif_ip4_addr(&nif), &shown_ip)) {
@@ -390,13 +507,13 @@ static void ip_cmd_l(int argc, char **argv)
     }
     const ip_addr_t *dns = dns_getserver(0);
     kprintf("host:    %s\n", net_name());
-    if (link_lte()) kprintf("link:    LTE (PPP over the modem), up\n");
-    else if (link_wifi()) kprintf("link:    WiFi %s, %s\n", wifi_ssid(), netif_is_link_up(&nif) ? "up" : "not connected");
+    if (link_wifi()) kprintf("link:    WiFi %s, %s\n", wifi_ssid(), netif_is_link_up(&nif) ? "up" : "not connected");
     else kprintf("link:    Ethernet, %s\n", netif_is_link_up(&nif) ? "up" : "down (cable?)");
     kprintf("address: ");
     if (ip4_addr_isany_val(*netif_ip4_addr(&nif))) kprintf(use_dhcp ? "none yet (waiting for DHCP)" : "none");
     else { put_ip(netif_ip4_addr(&nif)); kprintf(" / "); put_ip(netif_ip4_netmask(&nif)); }
-    kprintf("  (%s)\n", link_lte() ? "PPP" : use_dhcp ? "DHCP" : "static, /IP.TXT");
+    kprintf("  (%s)\n", use_dhcp ? "DHCP" : "static, /IP.TXT");
+    if (lte_is_up) { kprintf("LTE:     "); put_ip(netif_ip4_addr(&nif_lte)); kprintf(" (PPP)%s\n", netif_default == &nif_lte ? ", default route (internet)" : ", backup"); }
     kprintf("gateway: "); put_ip(netif_ip4_gw(&nif));
     kprintf("\ndns:     "); put_ip(ip_2_ip4(dns)); con_putc('\n');
     kprintf("frames:  in %u (ARP %u, IPv4 %u, other %u; VLAN-tagged %u), out %u (errors %u)\n",
@@ -519,7 +636,7 @@ static int plen;
 static void add(const char *s) { while (*s && plen < (int)sizeof(page) - 1) page[plen++] = *s++; page[plen] = 0; }
 
 static char addr_s[16];
-const char *ip_address_str(void) { return ip4addr_ntoa_r(netif_ip4_addr(&nif), addr_s, sizeof(addr_s)); }
+const char *ip_address_str(void) { return ip4addr_ntoa_r(!lan_ok() && lte_is_up ? netif_ip4_addr(&nif_lte) : netif_ip4_addr(&nif), addr_s, sizeof(addr_s)); }
 
 int https_on(void) { return https_pcb != 0; }
 int http_is_on(void) { return http_pcb != 0; }          /* 0.168 the /status page */

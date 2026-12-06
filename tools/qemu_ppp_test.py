@@ -16,7 +16,7 @@ for p in (pl, mini):
 q = subprocess.Popen(["qemu-system-aarch64", "-M", "raspi3b", "-kernel", kernel, "-display", "none",
                       "-drive", f"file={sdimg},if=sd,format=raw",
                       "-serial", f"unix:{pl},server=on,wait=off", "-serial", f"unix:{mini},server=on,wait=off",
-                      "-monitor", "none"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                      "-monitor", "none"] + (["-device", "usb-kbd", "-device", "usb-net,netdev=n0", "-netdev", "user,id=n0,restrict=on"] if os.environ.get("DUAL") else []), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 for _ in range(50):
     if os.path.exists(pl) and os.path.exists(mini): break
     time.sleep(0.1)
@@ -176,15 +176,31 @@ def check(c, m):
 pump(5)
 send("modem on", 6)
 send("modem apn internet", 1)
+if os.environ.get("DUAL"):
+    # LAN (QEMU usb-net, restrict=on: DHCP + gateway 10.0.2.2 work, the internet does not) + LTE as the way out
+    send("net lte auto", 1)
+    pump(65)
+    send("net lte", 1.5)
+    check(b"internet through it: NO" in console, "the LAN probe found no internet")
+    check(b"internet goes through: LTE" in console and state["ppp_dials"] >= 1, "default route moved to LTE while the LAN stays up")
+    check(b"LAN: up" in console, "LAN still up")
+    console = b""
+    send("ping 10.0.2.2 2", 5)
+    check(b"2 received" in console and state["echo"] == 0, "the LAN gateway is pinged over the LAN, not over PPP")
+    console = b""
+    send("ping 8.8.8.8 2", 6)
+    check(state["echo"] >= 1, "internet addresses go over PPP (%d echoes)" % state["echo"])
+    if fails and os.environ.get("DEBUG"): print(console.decode(errors="replace")[-3000:]); print(log[-25:])
+    q.kill(); print("\n%d FAILED" % fails if fails else "\nall OK"); sys.exit(1 if fails else 0)
 send("net lte on", 1)
 pump(20)
 check(state["ppp_dials"] >= 1, "board dialed ATD*99# (data call)")
 check(state["lcp_acked"] and state["pap"], "LCP acked, PAP sent (the server asked for it)")
 check(state["ipcp_nak"] and state["ipcp_ok"], "IPCP: Nak round and ack")
 send("net lte", 1.5)
-check(b"carries the network now" in console and b"10.64.1.5" in console, "`net lte`: PPP up, address 10.64.1.5, carries the network")
+check(b"internet goes through: LTE" in console and b"10.64.1.5" in console, "`net lte`: PPP up, address 10.64.1.5, carries the network")
 send("ip", 1.5)
-check(b"LTE (PPP over the modem)" in console, "`ip`: link LTE")
+check(b"default route (internet)" in console, "`ip`: LTE is the default route")
 console = b""
 send("ping 8.8.8.8", 8)
 check(state["echo"] >= 1, "the ping went out over PPP (fake server saw %d echo requests)" % state["echo"])
