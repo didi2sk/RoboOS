@@ -18,6 +18,8 @@
  *   cmd/...       <- kept for programs (mqttReceive, BASIC MQTTRECV), inbox of 8
  *   camera        a JPEG photo (retained; Home Assistant MQTT camera), 0.105
  *   set/camera    <- take a photo and send it to camera
+ *   set/sms       <- 0.164 modem: "+421... text" or {"to":..,"text":..}; set/call <number>; set/hangup; set/answer; set/at AT...
+ *                    out: modem (status), modem/call, modem/sms, modem/sms/result, modem/at
  *   set/doorbell  <- simulated doorbell press (0.151; Home Assistant button "Ring (test)")
  *   doorbell      {"event_type":"ring"} when the doorbell button is pressed (Home Assistant event)
  *   radar         ON / OFF from the door radar (retained; Home Assistant binary sensor)
@@ -341,6 +343,37 @@ static void ha_gps(void)
     modem_gps_resend();
 }
 
+/* 0.164 the modem in Home Assistant: signal, operator, call state, SMS event, answer / hang up buttons */
+static void ha_modem(void)
+{
+    static const struct { const char *comp, *key, *name; } ent[] = {
+        { "sensor", "modem_signal", "Modem signal" }, { "sensor", "modem_operator", "Modem operator" },
+        { "sensor", "modem_call", "Modem call" }, { "event", "modem_sms", "Modem SMS" },
+        { "button", "modem_answer", "Modem answer call" }, { "button", "modem_hangup", "Modem hang up" } };
+    char t[128], node[40];
+    int n = 0, on = modem_mqtt_on();
+    for (const char *s = net_name(); *s && n < 39; s++) node[n++] = (*s == '-' || *s == '.') ? '_' : *s;
+    node[n] = 0;
+    for (int k = 0; k < 6; k++) {
+        jn = 0;
+        ja("homeassistant/"); ja(ent[k].comp); ja("/"); ja(node); ja("/"); ja(ent[k].key); ja("/config");
+        memcpy(t, js, (size_t)jn + 1);
+        jn = 0;
+        if (on) {
+            ja("{\"name\":\""); ja(ent[k].name); ja("\",\"unique_id\":\""); ja(node); ja("_"); ja(ent[k].key); ja("\",");
+            if (k == 0) { ja("\"state_topic\":\""); ja(base); ja("/modem\",\"value_template\":\"{{ value_json.signal_dbm }}\",\"unit_of_measurement\":\"dBm\",\"device_class\":\"signal_strength\",\"state_class\":\"measurement\""); }
+            if (k == 1) { ja("\"state_topic\":\""); ja(base); ja("/modem\",\"value_template\":\"{{ value_json.operator }}\",\"icon\":\"mdi:sim\",\"json_attributes_topic\":\""); ja(base); ja("/modem\""); }
+            if (k == 2) { ja("\"state_topic\":\""); ja(base); ja("/modem/call\",\"value_template\":\"{{ value_json.state }}\",\"icon\":\"mdi:phone\",\"json_attributes_topic\":\""); ja(base); ja("/modem/call\""); }
+            if (k == 3) { ja("\"state_topic\":\""); ja(base); ja("/modem/sms\",\"event_types\":[\"received\"],\"icon\":\"mdi:message-text\""); }
+            if (k == 4) { ja("\"command_topic\":\""); ja(base); ja("/set/answer\",\"payload_press\":\"1\",\"icon\":\"mdi:phone-in-talk\""); }
+            if (k == 5) { ja("\"command_topic\":\""); ja(base); ja("/set/hangup\",\"payload_press\":\"1\",\"icon\":\"mdi:phone-hangup\""); }
+            ha_dev(node);
+        }
+        publish_raw(t, js, jn, 1);
+    }
+    modem_mqtt_resend();
+}
+
 static void ha_alarm_step(void)
 {
     char t[128], node[40], nm[24];
@@ -400,6 +433,7 @@ static void ha_discovery(void)
     ha_lock();
     ha_pwm();
     ha_gps();
+    ha_modem();
     alarm_mqtt_resend();
     ha_one("cpu", "CPU temperature", "\\u00b0C", "temperature");
     if (h & 1) ha_one("temp", "Temperature", "\\u00b0C", "temperature");
@@ -455,6 +489,9 @@ static void incoming(const char *t, int tl, const char *p, int pl)
     if (!strcmp(sub, "set/doorbell")) { doorbell_ring_request(); return; }        /* 0.151: simulated press */
     if (!strcmp(sub, "set/lock")) { if ((pl >= 6 && !memcmp_n(p, "UNLOCK", 6)) || (pl >= 4 && !memcmp_n(p, "OPEN", 4))) lock_open_request("Home Assistant / MQTT"); return; }   /* 0.153 */
     if (!strcmp(sub, "set/alarm")) { alarm_mqtt_cmd(p, pl); return; }             /* Home Assistant alarm panel */            /* core 0 takes the photo */
+    if (!strcmp(sub, "set/sms") || !strcmp(sub, "set/call") || !strcmp(sub, "set/hangup") || !strcmp(sub, "set/answer") || !strcmp(sub, "set/at")) {
+        modem_mqtt_cmd(sub + 4, p, pl); return;            /* 0.164 the GSM / LTE modem */
+    }
     if (!strcmp(sub, "set/radio")) { radio_net(p, pl); return; }                  /* 104.4 / up / down / off / vol 8 */
     if (!strcmp(sub, "set/display")) { display_net(-1, p, pl); return; }        /* the whole screen, \n = next row */
     if (!strncmp(sub, "set/display/", 12)) {                                     /* one row: set/display/<1..10> */
@@ -637,7 +674,7 @@ void mqtt_poll(int have_ip)
     case M_UP:
         if (now - last_rx > (KEEPALIVE + KEEPALIVE / 2) * 1000000ULL) { drop("broker silent (keep-alive)", 1); return; }
         if (big_on) { big_pump(); return; }               /* the photo first */
-        if (rediscover) { rediscover = 0; if (discovery) { ha_camera(); ha_alarm(); ha_lock(); ha_pwm(); ha_gps(); } alarm_mqtt_resend(); lock_mqtt_resend(); pwm_mqtt_resend(); }
+        if (rediscover) { rediscover = 0; if (discovery) { ha_camera(); ha_alarm(); ha_lock(); ha_pwm(); ha_gps(); ha_modem(); } alarm_mqtt_resend(); lock_mqtt_resend(); pwm_mqtt_resend(); }
         if (now - last_tx > (KEEPALIVE / 2) * 1000000ULL) { txn = 5; send_packet(0xC0); }   /* PINGREQ */
         if (interval > 0 && now >= next_state) { publish_state(); next_state = now + (u64)interval * 1000000; }
         { struct ble_th b; if (bt_ble_next(&b)) ble_publish(&b); }   /* Bluetooth thermometers, one per poll */
@@ -647,7 +684,8 @@ void mqtt_poll(int have_ip)
                    if (alarm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
                    else if (lock_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
                    else if (pwm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
-                   else if (modem_gps_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt); }
+                   else if (modem_gps_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
+                   else if (modem_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt); }
         }
         return;
     }
