@@ -31,7 +31,7 @@ static int nn;
 static char pin[12];
 static int sms_alarm = 1, sms_arm = 1, sms_disarm = 1, do_call = 1, cmds = 1;
 /* 0.164 MQTT side of the modem: topics set/sms set/call set/hangup set/answer set/at in, modem modem/sms modem/call modem/at out */
-static int mq_on = 1, mq_sms = 1, mq_call = 1, mq_at, mq_any;
+static int mq_on = 1, mq_sms = 1, mq_call = 1, mq_at, mq_any_sms, mq_any_call = 1, mq_in_any = 1;   /* 0.165: calls may go to any number, SMS only to the list */
 
 /* status */
 static char model[40], oper[28], lasterr[48];
@@ -171,7 +171,10 @@ static void load(void)
         else if (!strcmp(l, "mqtt_sms")) mq_sms = yes;
         else if (!strcmp(l, "mqtt_call")) mq_call = yes;
         else if (!strcmp(l, "mqtt_at")) mq_at = yes;
-        else if (!strcmp(l, "mqtt_any")) mq_any = yes;
+        else if (!strcmp(l, "mqtt_any")) mq_any_sms = mq_any_call = yes;
+        else if (!strcmp(l, "mqtt_any_sms")) mq_any_sms = yes;
+        else if (!strcmp(l, "mqtt_any_call")) mq_any_call = yes;
+        else if (!strcmp(l, "mqtt_in_any")) mq_in_any = yes;
     }
 }
 
@@ -187,7 +190,7 @@ static int save(void)
     P("pin "); P(pin[0] ? pin : "none"); P("\r\n");
     ONOFF("sms_alarm", sms_alarm); ONOFF("sms_arm", sms_arm); ONOFF("sms_disarm", sms_disarm);
     ONOFF("call", do_call); ONOFF("commands", cmds); ONOFF("gps", gps_on);
-    ONOFF("mqtt", mq_on); ONOFF("mqtt_sms", mq_sms); ONOFF("mqtt_call", mq_call); ONOFF("mqtt_at", mq_at); ONOFF("mqtt_any", mq_any);
+    ONOFF("mqtt", mq_on); ONOFF("mqtt_sms", mq_sms); ONOFF("mqtt_call", mq_call); ONOFF("mqtt_at", mq_at); ONOFF("mqtt_any_sms", mq_any_sms); ONOFF("mqtt_any_call", mq_any_call); ONOFF("mqtt_in_any", mq_in_any);
     #undef P
     #undef ONOFF
     b[n] = 0;
@@ -476,6 +479,7 @@ static int known_number(const char *a) { for (int i = 0; i < nn; i++) if (digits
 static void call_event(const char *reason)
 {
     if (!mq_on) return;
+    if (!mq_in_any && cs_in && !cs_known && cs != 2) return;   /* incoming calls from strangers are not reported */
     char b[300]; struct jb j = { b, 0, sizeof(b) };
     jb_s(&j, "{"); jb_kv(&j, "state", cs_name(), 1);
     jb_kv(&j, "direction", cs ? (cs_in ? "in" : "out") : "", 0);
@@ -598,6 +602,7 @@ void modem_mqtt_cmd(const char *what, const char *p, int pl)
         return;
     }
     if (!strcmp(what, "answer")) {
+        if (!mq_in_any && !(cs == 1 && cs_known)) { result_event("modem/call/result", "action", "answer", 0, "caller not in the list ('modem set mqtt_in_any on')"); return; }
         at("ATA", P_ANS, 10000);
         return;
     }
@@ -621,7 +626,7 @@ void modem_mqtt_cmd(const char *what, const char *p, int pl)
         char num[24];
         if (!mq_sms) { result_event("modem/sms/result", "to", a, 0, "set/sms is off ('modem set mqtt_sms on')"); return; }
         if (!clean_number(a, num, sizeof(num)) || !t[0]) { result_event("modem/sms/result", "to", a, 0, "need a number and a text"); return; }
-        if (!mq_any && !known_number(num)) { result_event("modem/sms/result", "to", num, 0, "number not in the list ('modem number add' or 'modem set mqtt_any on')"); return; }
+        if (!mq_any_sms && !known_number(num)) { result_event("modem/sms/result", "to", num, 0, "number not in the list ('modem number add' or 'modem set mqtt_any_sms on')"); return; }
         if (strlen(t) > 160) t[160] = 0;
         if (push(J_SMS, P_NONE, num, t, 60000)) result_event("modem/sms/result", "to", num, 0, "queue full");
         return;
@@ -640,7 +645,7 @@ void modem_mqtt_cmd(const char *what, const char *p, int pl)
         char num[24];
         if (!mq_call) { result_event("modem/call/result", "to", to, 0, "set/call is off ('modem set mqtt_call on')"); return; }
         if (!clean_number(to, num, sizeof(num))) { result_event("modem/call/result", "to", to, 0, "need a phone number"); return; }
-        if (!mq_any && !known_number(num)) { result_event("modem/call/result", "to", num, 0, "number not in the list ('modem number add' or 'modem set mqtt_any on')"); return; }
+        if (!mq_any_call && !known_number(num)) { result_event("modem/call/result", "to", num, 0, "number not in the list ('modem number add' or 'modem set mqtt_any_call on')"); return; }
         mq_hang_s = secs;
         call_idx = -1;
         if (push(J_DIAL, P_MQDIAL, num, 0, 20000)) result_event("modem/call/result", "to", num, 0, "queue full");
@@ -1033,8 +1038,8 @@ static void show(void)
     kprintf("%s\n", nn ? "" : " none ('modem number add +421...')");
     kprintf("  SMS on alarm %s, arm %s, disarm %s; call on alarm %s; SMS commands %s (ARM/HOME/DISARM <code>, STATUS, GPS)\n",
             sms_alarm ? "on" : "off", sms_arm ? "on" : "off", sms_disarm ? "on" : "off", do_call ? "on" : "off", cmds ? "on" : "off");
-    kprintf("  MQTT %s: set/sms %s, set/call %s, set/at %s; numbers %s; call %s%s\n", mq_on ? "on" : "off", mq_sms ? "on" : "off", mq_call ? "on" : "off",
-            mq_at ? "ON" : "off", mq_any ? "ANY number" : "only the list", cs_name(), cs_num[0] ? " " : "");
+    kprintf("  MQTT %s: set/sms %s, set/call %s, set/at %s; SMS to %s, calls to %s, incoming calls from %s; call %s%s\n", mq_on ? "on" : "off", mq_sms ? "on" : "off", mq_call ? "on" : "off",
+            mq_at ? "ON" : "off", mq_any_sms ? "ANY number" : "the list", mq_any_call ? "ANY number" : "the list", mq_in_any ? "ANY number" : "the list", cs_name(), cs_num[0] ? " " : "");
     if (cs_num[0]) kprintf("  call with %s\n", cs_num);
     if (on && gps_on) gps_show();
     else kprintf("  GPS of an LTE module: 'gps on'\n");
@@ -1112,8 +1117,11 @@ void modem_cmd(int argc, char **argv)
         else if (!strcmp(argv[2], "mqtt_sms")) mq_sms = y;
         else if (!strcmp(argv[2], "mqtt_call")) mq_call = y;
         else if (!strcmp(argv[2], "mqtt_at")) mq_at = y;
-        else if (!strcmp(argv[2], "mqtt_any")) mq_any = y;
-        else { kprintf("modem set sms_alarm|sms_arm|sms_disarm|call|commands|mqtt|mqtt_sms|mqtt_call|mqtt_at|mqtt_any on|off\n"); return; }
+        else if (!strcmp(argv[2], "mqtt_any")) mq_any_sms = mq_any_call = y;
+        else if (!strcmp(argv[2], "mqtt_any_sms")) mq_any_sms = y;
+        else if (!strcmp(argv[2], "mqtt_any_call")) mq_any_call = y;
+        else if (!strcmp(argv[2], "mqtt_in_any")) mq_in_any = y;
+        else { kprintf("modem set sms_alarm|sms_arm|sms_disarm|call|commands|mqtt|mqtt_sms|mqtt_call|mqtt_at|mqtt_any|mqtt_any_sms|mqtt_any_call|mqtt_in_any on|off\n"); return; }
         if (!strncmp(argv[2], "mqtt", 4)) mqtt_rediscover();
         changed = 1;
     } else if (!strcmp(a, "sms") && argc > 3) {
@@ -1146,7 +1154,7 @@ void modem_cmd(int argc, char **argv)
                 "       modem number add|del <n>    who gets the SMS / calls and may send commands (max %d)\n"
                 "       modem pin <pin>|none        the SIM PIN\n"
                 "       modem set sms_alarm|sms_arm|sms_disarm|call|commands on|off\n"
-                "       modem set mqtt|mqtt_sms|mqtt_call|mqtt_at|mqtt_any on|off   the MQTT topics (mqtt_at and mqtt_any are off by default)\n"
+                "       modem set mqtt|mqtt_sms|mqtt_call|mqtt_at|mqtt_any|mqtt_any_sms|mqtt_any_call|mqtt_in_any on|off   the MQTT topics (mqtt_at and mqtt_any_sms are off by default, mqtt_any_call is on)\n"
                 "       modem sms <n> <text>        send an SMS (test)\n"
                 "       modem call <n> | hangup     call (test)\n"
                 "       modem at <command>          any AT command, the answer is printed\n"
