@@ -50,6 +50,8 @@ void uart_modem_close(void);
 void uart_modem_baud(u32 baud);
 void uart_modem_putc(u8 c);
 unsigned uart_modem_overruns(void);
+unsigned uart_modem_rx_count(void);
+void uart_modem_rx_last(u8 out[12]);
 int  uart_modem_getc(void);              /* -1 = nothing */
 int  uart_modem_owned(void);
 void modem_boot(void);                   /* modem.c */
@@ -295,6 +297,7 @@ void ppp_close(void);
 int  ppp_state(void);
 int  ppp_up(void);
 int  ppp_take_failed(void);
+const char *ppp_fail_reason(void);
 int  ppp_addr(unsigned char out[16]);
 int  ppp_send(const unsigned char *ip, int len);
 int  ppp_recv(unsigned char *ip, int max);

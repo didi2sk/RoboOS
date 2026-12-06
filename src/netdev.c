@@ -30,6 +30,7 @@ static int lte_open;                                    /* we started PPP for th
 static u64 other_since, other_gone;                     /* cable / WiFi up since / down since (timer_us, 0 = n/a) */
 static u64 bad_since, good_since;                       /* the LAN's internet probe failing / answering since */
 static int last_want;
+static char close_why[80];                              /* why the last data link closed (shown by `net lte`) */
 
 void link_set_lte(int m) { lte_mode = m; }
 int  link_lte_mode(void) { return lte_mode; }
@@ -67,10 +68,18 @@ void lte_tick(int inet)
     modem_data_want(want);
     int ds = modem_data_state();
     if (ds == 2 && !lte_open && want) { ppp_open(modem_apn_user(), modem_apn_pass()); lte_open = 1; }
-    if (lte_open && (ds != 2 || ppp_take_failed() || !want || modem_data_pending())) {
-        ppp_close();
-        lte_open = 0;
-        if (ds == 2) modem_data_close();
+    if (lte_open) {
+        int pf = ppp_take_failed();
+        const char *why = pf ? ppp_fail_reason() : ds != 2 ? "the modem left data mode" : !want ? "no longer wanted" : modem_data_pending() ? "an AT job (SMS / call / status) needs the modem" : 0;
+        if (why) {
+            unsigned st[3]; ppp_stats(st);
+            kprintf("\n[LTE] data link closed: %s (frames in %u, out %u, bad %u)\n", why, st[0], st[1], st[2]);
+            for (int i = 0; i < 79; i++) { close_why[i] = why[i]; if (!why[i]) break; }
+            close_why[79] = 0;
+            ppp_close();
+            lte_open = 0;
+            if (ds == 2) modem_data_close();
+        }
     }
     if (lte_open && !ppp_up()) { static u8 scratch[64]; ppp_recv(scratch, sizeof(scratch)); }   /* negotiation: only control packets, nothing to hand on */
     if (!lte_open && ds == 2 && !want) modem_data_close();   /* data mode but nobody wants it (settings changed meanwhile) */
@@ -88,6 +97,7 @@ void link_lte_status(int lan_usable, int inet)
     kprintf("LTE data (PPP over the modem): %s", lte_mode == 2 ? "ALWAYS - internet over LTE, local network stays on cable / WiFi" :
             lte_mode == 1 ? "auto - when there is no cable / WiFi, or the LAN has no internet" : "off ('net lte auto' or 'net lte on')");
     kprintf("\n  call: %s, PPP: %s\n", dn[modem_data_state() & 3], pn[ppp_state()]);
+    if (close_why[0]) kprintf("  last data link closed: %s\n", close_why);
     kprintf("  LAN: %s, internet through it: %s\n", lan_usable ? "up" : "down", inet == 1 ? "yes" : inet == 0 ? "NO" : "not known yet");
     kprintf("  internet goes through: %s\n", link_lte_default(lan_usable, inet) ? "LTE" : "the LAN");
     if (ppp_addr(a)) kprintf("  address %u.%u.%u.%u, peer %u.%u.%u.%u, DNS %u.%u.%u.%u\n", a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10], a[11]);

@@ -114,7 +114,8 @@ static void start_ipcp(void)
     next_try = ppp_hw_us() + 3000000;
 }
 
-static void fail(void) { phase = PPP_DEAD; failed = 1; }
+static const char *fail_why = "";
+static void failr(const char *why) { if (phase != PPP_DEAD) { static const char *pn[] = { "idle", "LCP", "login", "IPCP", "up" }; static char b[64]; int n = 0; const char *p = pn[phase < 5 ? phase : 0]; while (*p && n < 8) b[n++] = *p++; b[n++] = ':'; b[n++] = ' '; while (*why && n < 62) b[n++] = *why++; b[n] = 0; fail_why = b; } phase = PPP_DEAD; failed = 1; }
 
 static void maybe_up(void)
 {
@@ -157,7 +158,7 @@ static void lcp_rx(const uint8_t *p, int n)
         if (id == lcp_id) send_lcp_req();                  /* we asked for nothing, so just ask again */
     } else if (code == 5) {                                /* Terminate-Request */
         put_cp(0xC021, 6, id, 0, 0);
-        phase = PPP_DEAD; failed = 1;
+        failr("the peer ended the link (LCP Terminate)");
     } else if (code == 9) {                                /* Echo-Request -> Echo-Reply with magic 0 */
         uint8_t m[4] = { 0, 0, 0, 0 };
         put_cp(0xC021, 10, id, m, 4);
@@ -176,7 +177,7 @@ static void pap_rx(const uint8_t *p, int n)
     (void)n;
     if (phase != PPP_AUTH) return;
     if (p[0] == 2) { pap_ok = 1; start_ipcp(); }
-    else if (p[0] == 3) fail();                            /* refused: wrong user / password */
+    else if (p[0] == 3) failr("login refused (wrong APN user / password?)");
 }
 
 /* ---------------- IPCP ---------------- */
@@ -228,7 +229,7 @@ static void ipcp_rx(const uint8_t *p, int n)
         }
     } else if (code == 5) {
         put_cp(0x8021, 6, id, 0, 0);
-        fail();
+        failr("the peer ended IPCP");
     }
     maybe_up();
 }
@@ -277,7 +278,7 @@ static void timers(void)
     if (phase == PPP_DEAD) return;
     if (phase == PPP_LCP || phase == PPP_AUTH || phase == PPP_IPCP) {
         if (t >= next_try) {
-            if (++tries > 10) { fail(); return; }
+            if (++tries > 10) { failr("no answer from the peer after 10 tries"); return; }
             next_try = t + 3000000;
             if (phase == PPP_LCP) send_lcp_req();
             else if (phase == PPP_AUTH) send_pap();
@@ -286,7 +287,7 @@ static void timers(void)
     } else if (phase == PPP_UP) {
         if (t >= next_echo) {
             uint8_t m[4] = { 0, 0, 0, 0 };
-            if (++echo_missed > 3) { fail(); return; }     /* 3 echoes of ours with no sign of life */
+            if (++echo_missed > 3) { failr("no echo reply (link dead)"); return; }     /* 3 echoes of ours with no sign of life */
             next_echo = t + 10000000;
             lcp_id++;
             put_cp(0xC021, 9, lcp_id, m, 4);
@@ -321,6 +322,7 @@ void ppp_close(void)
 
 int ppp_state(void) { return phase; }
 int ppp_up(void) { return phase == PPP_UP; }
+const char *ppp_fail_reason(void) { return fail_why; }
 int ppp_take_failed(void) { int f = failed; failed = 0; return f; }
 
 /* ip, peer, dns1, dns2 as 16 bytes */
