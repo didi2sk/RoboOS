@@ -103,6 +103,21 @@ mark = len(open("/tmp/mm_sub.log").read()) if False else 0
 mreply('\r\nRING\r\n\r\n+CLIP: "+421666555444",145,"",0,"",0\r\n'); pump(2)       # stranger: not reported, cannot be answered
 pub("set/answer", "x")
 mreply("\r\nNO CARRIER\r\n"); pump(2)
+ata_before = log.count("ATA")
+cmd("modem set mqtt_in_any on", 2)
+cmd("modem number add +421900333444 answer 2", 2)                              # 0.167 per-number auto answer
+mreply('\r\nRING\r\n\r\n+CLIP: "+421900111222",145,"",0,"",0\r\n'); pump(4)       # listed, no auto answer
+ata_plain = log.count("ATA")
+mreply("\r\nNO CARRIER\r\n"); pump(2)
+mreply('\r\nRING\r\n\r\n+CLIP: "+421900333444",145,"",0,"",0\r\n'); pump(1)
+ata_early = log.count("ATA")
+mreply('\r\nRING\r\n\r\n+CLIP: "+421900333444",145,"",0,"",0\r\n'); pump(3)
+ata_auto = log.count("ATA")
+mreply("\r\nNO CARRIER\r\n"); pump(2)
+cmd("modem number answer +421900333444 off", 2)
+mreply('\r\nRING\r\n\r\n+CLIP: "+421900333444",145,"",0,"",0\r\n'); pump(4)
+ata_off = log.count("ATA")
+mreply("\r\nNO CARRIER\r\n"); pump(2)
 mreply('\r\n+CMTI: "SM",5\r\n'); pump(4)
 cmd("modem", 2)
 sublog.flush()
@@ -130,10 +145,13 @@ checks = [
     ("set/call any number with seconds 0", "+421999000111" in calls),
     ("any_call off -> refused", "+421999000222" not in calls and any((not r["ok"]) and "mqtt_any_call" in r.get("error", "") for r in js("modem/call/result"))),
     ("incoming call: ringing + number + known", any(c["state"] == "ringing" and c["number"] == "+421900111222" and c["known"] and c["direction"] == "in" for c in calls_json)),
-    ("in_any off: stranger not reported, answer refused", not any(c["number"] == "+421666555444" for c in calls_json) and any((not r["ok"]) and "mqtt_in_any" in r.get("error", "") for r in js("modem/call/result")) and log.count("ATA") == 1),
+    ("in_any off: stranger not reported, answer refused", not any(c["number"] == "+421666555444" for c in calls_json) and any((not r["ok"]) and "mqtt_in_any" in r.get("error", "") for r in js("modem/call/result")) and ata_before == 1),
     ("set/answer -> ATA -> active", "ATA" in log and any(c["state"] == "active" and c.get("reason") == "answered" for c in calls_json)),
     ("NO CARRIER -> idle", any(c["state"] == "idle" and c.get("reason") == "ended" for c in calls_json)),
     ("hidden number ring -> ringing, no number, then missed", any(c["state"] == "ringing" and c["number"] == "" for c in calls_json) and any(c.get("reason") == "missed" for c in calls_json)),
+    ("auto answer: listed number without it is not answered", ata_plain == ata_before),
+    ("auto answer: not before its 2 s, then ATA + 'auto answered'", ata_early == ata_before and ata_auto == ata_before + 1 and any(c["state"] == "active" and c.get("reason") == "auto answered" for c in calls_json)),
+    ("auto answer off again -> not answered", ata_off == ata_auto),
     ("incoming SMS event (two lines, from, unknown)", any(r["from"] == "+421777000111" and r["text"] == 'Hello "Robo"\nsecond line' and not r["known"] and r["event_type"] == "received" for r in js("modem/sms"))),
     ("status JSON (operator, dBm)", any(r.get("operator") == "Orange SK" and r.get("signal_dbm") == -73 and r.get("registered") for r in js("modem"))),
     ("HA discovery: signal sensor + buttons", f"modem_signal/config" in mq and "modem_hangup/config" in mq and "/set/answer" in mq),

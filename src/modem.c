@@ -28,6 +28,10 @@ static const char *strrchr_(const char *s, char c) { const char *r = 0; for (; *
 static int on, ready, loaded;
 static char nums[MAXNUM][20];
 static int nn;
+static int nans[MAXNUM];                                  /* 0.167 per number: 0 = no auto answer, N = answer an incoming call after N s of ringing */
+static int ans_max = 300;                                 /* an auto-answered call is hung up after this many s (0 = until the caller hangs up) */
+static u64 ans_end;
+static int ans_done, ans_auto;
 static char pin[12];
 static int sms_alarm = 1, sms_arm = 1, sms_disarm = 1, do_call = 1, cmds = 1;
 /* 0.164 MQTT side of the modem: topics set/sms set/call set/hangup set/answer set/at in, modem modem/sms modem/call modem/at out */
@@ -159,7 +163,14 @@ static void load(void)
         char *e = v + strlen(v); while (e > v && is_space(e[-1])) *--e = 0;
         int yes = !strcmp(v, "on") || !strcmp(v, "1");
         if (!strcmp(l, "state")) on = yes;
-        else if (!strcmp(l, "number") && *v && nn < MAXNUM) scopy(nums[nn++], v, sizeof(nums[0]));
+        else if (!strcmp(l, "number") && *v && nn < MAXNUM) {          /* number +421... [answer N] */
+            int k = 0; char *w = v; while (*w && !is_space(*w)) w++;
+            char *rest = w; if (*rest) { *rest++ = 0; while (is_space(*rest)) rest++; }
+            if (!strncmp(rest, "answer", 6)) { char *q = rest + 6; while (is_space(*q)) q++; k = 0; while (*q >= '0' && *q <= '9') k = k * 10 + (*q++ - '0'); if (k < 1) k = 3; if (k > 30) k = 30; }
+            nans[nn] = k;
+            scopy(nums[nn++], v, sizeof(nums[0]));
+        }
+        else if (!strcmp(l, "answer_max")) { int k = 0; for (const char *q = v; *q >= '0' && *q <= '9'; q++) k = k * 10 + (*q - '0'); ans_max = k > 3600 ? 3600 : k; }
         else if (!strcmp(l, "pin")) scopy(pin, strcmp(v, "none") ? v : "", sizeof(pin));
         else if (!strcmp(l, "sms_alarm")) sms_alarm = yes;
         else if (!strcmp(l, "sms_arm")) sms_arm = yes;
@@ -186,7 +197,12 @@ static int save(void)
     #define ONOFF(k, v) do { P(k); P((v) ? " on\r\n" : " off\r\n"); } while (0)
     P("# RoboOS GSM/LTE modem (shell 'modem'): SIM800L / A7670 / SIM7600 on GPIO14/15 (pins 8/10)\r\n");
     ONOFF("state", on);
-    for (int i = 0; i < nn; i++) { P("number "); P(nums[i]); P("\r\n"); }
+    for (int i = 0; i < nn; i++) {
+        P("number "); P(nums[i]);
+        if (nans[i]) { char d[8]; int k = nans[i], m = 0; if (k >= 10) d[m++] = '0' + k / 10; d[m++] = '0' + k % 10; d[m] = 0; P(" answer "); P(d); }
+        P("\r\n");
+    }
+    { char d[8]; int k = ans_max, m = 0; char r[8]; int rn = 0; do { r[rn++] = '0' + k % 10; k /= 10; } while (k); while (rn) d[m++] = r[--rn]; d[m] = 0; P("answer_max "); P(d); P("\r\n"); }
     P("pin "); P(pin[0] ? pin : "none"); P("\r\n");
     ONOFF("sms_alarm", sms_alarm); ONOFF("sms_arm", sms_arm); ONOFF("sms_disarm", sms_disarm);
     ONOFF("call", do_call); ONOFF("commands", cmds); ONOFF("gps", gps_on);
@@ -476,6 +492,8 @@ static const char *cs_name(void) { return cs == 1 ? "ringing" : cs == 2 ? "diali
 
 static int known_number(const char *a) { for (int i = 0; i < nn; i++) if (digits_tail_same(nums[i], a)) return 1; return 0; }
 
+static int num_slot(const char *a) { for (int i = 0; i < nn; i++) if (digits_tail_same(nums[i], a)) return i; return -1; }
+
 static void call_event(const char *reason)
 {
     if (!mq_on) return;
@@ -497,6 +515,7 @@ static void call_set(int state, int incoming, const char *num, const char *reaso
     cs = state; cs_since = timer_us();
     if (incoming >= 0) cs_in = incoming;
     if (num) { scopy(cs_num, num, sizeof(cs_num)); cs_known = known_number(num); }
+    if (state == 0) { ans_done = 0; ans_end = 0; ans_auto = 0; }
     if (state == 0 && was == 0) return;
     call_event(reason);
     if (state == 0) { cs_num[0] = 0; cs_known = 0; }
@@ -789,7 +808,9 @@ static void job_end(int ok)
         jb_s(&j, "{"); jb_kv(&j, "command", atcmd, 1); jb_s(&j, ",\"ok\":true"); jb_kv(&j, "answer", atbuf, 0); jb_s(&j, "}");
         mev_push("modem/at", b, 0);
         break; }
-    case P_ANS: call_set(3, -1, 0, "answered"); break;
+    case P_ANS: call_set(3, -1, 0, ans_auto ? "auto answered" : "answered");
+        if (ans_auto && ans_max) ans_end = timer_us() + (u64)ans_max * 1000000ULL;
+        break;
     case P_HUP: call_set(0, -1, 0, "hangup"); break;
     }
 }
@@ -963,6 +984,15 @@ void modem_poll(void)
     }
     if (cs == 1 && ring_pub_at && t >= ring_pub_at) { ring_pub_at = 0; call_event(0); kprintf("\n[MODEM] incoming call (number hidden)\n"); }
     if (cs == 1 && t - ring_last > 7000000ULL) call_set(0, -1, 0, "missed");   /* the caller gave up */
+    if (cs == 1 && cs_in && cs_known && !ans_done && ready) {                  /* 0.167 auto answer, per listed number */
+        int k = num_slot(cs_num);
+        if (k >= 0 && nans[k] && t - cs_since >= (u64)nans[k] * 1000000ULL) {
+            ans_done = 1; ans_auto = 1;
+            kprintf("\n[MODEM] answering %s\n", cs_num);
+            at("ATA", P_ANS, 10000);
+        }
+    }
+    if (ans_end && t >= ans_end) { ans_end = 0; at("ATH", P_HUP, 5000); }
     if (mq_on && ready) {                                  /* 0.164 modem/ status: on a change, every 2 minutes, after a reconnect */
         static u32 sig; static u64 st_at;
         u32 ns = (u32)(csq * 31 + reg * 7 + ereg * 3 + (oper[0] ? oper[0] + oper[1] * 256 : 0) + (lasterr[0] ? 1000 : 0) + ((u32)sent_ok + sent_fail + got_in + calls) * 4099);
@@ -1034,8 +1064,9 @@ static void show(void)
     if (on) kprintf("  model %s, SIM %s, %u SMS sent, %u failed, %u received, %u calls\n", model[0] ? model : "?",
                     sim == 1 ? "ready" : sim == 2 ? "wants a PIN" : "?", sent_ok, sent_fail, got_in, calls);
     kprintf("  numbers:");
-    for (int i = 0; i < nn; i++) kprintf(" %s", nums[i]);
+    for (int i = 0; i < nn; i++) { kprintf(" %s", nums[i]); if (nans[i]) kprintf("(answers after %d s)", nans[i]); }
     kprintf("%s\n", nn ? "" : " none ('modem number add +421...')");
+    kprintf("  auto answer: 'modem number answer <n> <s>|off'; an answered call is hung up after %d s%s\n", ans_max, ans_max ? "" : " (0 = never)");
     kprintf("  SMS on alarm %s, arm %s, disarm %s; call on alarm %s; SMS commands %s (ARM/HOME/DISARM <code>, STATUS, GPS)\n",
             sms_alarm ? "on" : "off", sms_arm ? "on" : "off", sms_disarm ? "on" : "off", do_call ? "on" : "off", cmds ? "on" : "off");
     kprintf("  MQTT %s: set/sms %s, set/call %s, set/at %s; SMS to %s, calls to %s, incoming calls from %s; call %s%s\n", mq_on ? "on" : "off", mq_sms ? "on" : "off", mq_call ? "on" : "off",
@@ -1094,13 +1125,20 @@ void modem_cmd(int argc, char **argv)
     } else if (!strcmp(a, "number") && argc > 3) {
         if (!strcmp(argv[2], "add")) {
             if (nn >= MAXNUM) { kprintf("at most %d numbers\n", MAXNUM); return; }
+            nans[nn] = 0;
+            if (argc > 4 && !strcmp(argv[4], "answer")) { int s = argc > 5 ? 0 : 3; if (argc > 5) for (const char *q = argv[5]; *q >= '0' && *q <= '9'; q++) s = s * 10 + (*q - '0'); nans[nn] = s < 1 ? 3 : s > 30 ? 30 : s; }
             scopy(nums[nn++], argv[3], sizeof(nums[0]));
         } else if (!strcmp(argv[2], "del")) {
-            int k = -1; for (int i = 0; i < nn; i++) if (digits_tail_same(nums[i], argv[3])) k = i;
+            int k = num_slot(argv[3]);
             if (k < 0) { kprintf("not in the list\n"); return; }
-            for (int i = k; i < nn - 1; i++) scopy(nums[i], nums[i + 1], sizeof(nums[0]));
+            for (int i = k; i < nn - 1; i++) { scopy(nums[i], nums[i + 1], sizeof(nums[0])); nans[i] = nans[i + 1]; }
             nn--;
-        } else { kprintf("modem number add|del <+421...>\n"); return; }
+        } else if (!strcmp(argv[2], "answer") && argc > 4) {         /* modem number answer <n> off|<seconds> */
+            int k = num_slot(argv[3]);
+            if (k < 0) { kprintf("not in the list ('modem number add <n>' first)\n"); return; }
+            if (!strcmp(argv[4], "off")) nans[k] = 0;
+            else { int s = 0; for (const char *q = argv[4]; *q >= '0' && *q <= '9'; q++) s = s * 10 + (*q - '0'); nans[k] = s < 1 ? 1 : s > 30 ? 30 : s; }
+        } else { kprintf("modem number add <+421...> [answer [s]] | del <n> | answer <n> off|<s>\n"); return; }
         changed = 1;
     } else if (!strcmp(a, "pin") && argc > 2) {
         scopy(pin, strcmp(argv[2], "none") ? argv[2] : "", sizeof(pin));
@@ -1121,7 +1159,8 @@ void modem_cmd(int argc, char **argv)
         else if (!strcmp(argv[2], "mqtt_any_sms")) mq_any_sms = y;
         else if (!strcmp(argv[2], "mqtt_any_call")) mq_any_call = y;
         else if (!strcmp(argv[2], "mqtt_in_any")) mq_in_any = y;
-        else { kprintf("modem set sms_alarm|sms_arm|sms_disarm|call|commands|mqtt|mqtt_sms|mqtt_call|mqtt_at|mqtt_any|mqtt_any_sms|mqtt_any_call|mqtt_in_any on|off\n"); return; }
+        else if (!strcmp(argv[2], "answer_max")) { int k = 0; for (const char *q = argv[3]; *q >= '0' && *q <= '9'; q++) k = k * 10 + (*q - '0'); ans_max = k > 3600 ? 3600 : k; }
+        else { kprintf("modem set answer_max <s>| sms_alarm|sms_arm|sms_disarm|call|commands|mqtt|mqtt_sms|mqtt_call|mqtt_at|mqtt_any|mqtt_any_sms|mqtt_any_call|mqtt_in_any on|off\n"); return; }
         if (!strncmp(argv[2], "mqtt", 4)) mqtt_rediscover();
         changed = 1;
     } else if (!strcmp(a, "sms") && argc > 3) {
@@ -1152,6 +1191,8 @@ void modem_cmd(int argc, char **argv)
         kprintf("usage: modem                       status (signal, network, SIM, numbers)\n"
                 "       modem on | off              the modem on GPIO14/15 (pins 8 TX, 10 RX) - takes the serial console\n"
                 "       modem number add|del <n>    who gets the SMS / calls and may send commands (max %d)\n"
+                "       modem number add <n> answer [s]   ... and its incoming calls are answered after s s of ringing (default 3)\n"
+                "       modem number answer <n> <s>|off   auto answer of one listed number; 'modem set answer_max <s>' = hang up after s s\n"
                 "       modem pin <pin>|none        the SIM PIN\n"
                 "       modem set sms_alarm|sms_arm|sms_disarm|call|commands on|off\n"
                 "       modem set mqtt|mqtt_sms|mqtt_call|mqtt_at|mqtt_any|mqtt_any_sms|mqtt_any_call|mqtt_in_any on|off   the MQTT topics (mqtt_at and mqtt_any_sms are off by default, mqtt_any_call is on)\n"
