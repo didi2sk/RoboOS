@@ -45,6 +45,7 @@ static u32 sent_ok, sent_fail, got_in, calls;
 /* core 1 -> core 0 ring */
 static u8 rx[RXSZ];
 static volatile int rxh, rxt;
+static volatile unsigned rx_drops;
 
 void modem_rx_pump(void)
 {
@@ -53,7 +54,7 @@ void modem_rx_pump(void)
         int c = uart_modem_getc();
         if (c < 0) break;
         int h = rxh, n = (h + 1) % RXSZ;
-        if (n == rxt) break;                              /* full: drop */
+        if (n == rxt) { rx_drops++; break; }              /* full: drop */
         rx[h] = (u8)c;
         __atomic_store_n(&rxh, n, __ATOMIC_RELEASE);
     }
@@ -73,7 +74,7 @@ static void tx(const char *s) { for (; *s; s++) uart_modem_putc((u8)*s); }
 /* ---------------- jobs ---------------- */
 
 enum { J_AT, J_SMS, J_DIAL, J_READ, J_DATA };
-enum { P_NONE, P_PROBE, P_ATI, P_CPIN, P_CSQ, P_CREG, P_COPS, P_READ, P_RAW, P_IPR, P_CEREG, P_GPSPWR, P_GPS, P_MQAT, P_ANS, P_HUP, P_MQDIAL, P_LAST };
+enum { P_NONE, P_PROBE, P_ATI, P_CPIN, P_CSQ, P_CREG, P_COPS, P_READ, P_RAW, P_IPR, P_CEREG, P_GPSPWR, P_GPS, P_MQAT, P_ANS, P_HUP, P_MQDIAL, P_DBAUD, P_DBACK, P_LAST };
 /* 0.158 LTE modules (owner's A7670E): the packet side registers on its own (+CEREG) - on an LTE-only cell +CREG can
  * stay 0 / 2 while the module is on the network. reg = the better of the two; a modem without CEREG (SIM800) is asked once. */
 static int creg = -1, ereg = -1, no_cereg;
@@ -98,6 +99,8 @@ static void GU(void) { __atomic_clear(&gk, __ATOMIC_RELEASE); }
  * (guard time, +++, ATH). Any queued AT job (SMS, call, GPS ask, status) ends the data session first - the AT port
  * is the same wire - and the netdev side dials again when the queue is empty. */
 static char apn[40] = "internet", apn_user[24], apn_pass[24];
+static u32 dbaud = 115200;                              /* 0.172: the UART speed while a data call is up (command mode stays at 9600) */
+static int dfast;                                       /* the UART and the modem are at dbaud now */
 static volatile int dm, dwant, dend;
 static u64 dm_at, dm_hold;
 static int dm_step;
@@ -188,6 +191,7 @@ static void load(void)
         else if (!strcmp(l, "commands")) cmds = yes;
         else if (!strcmp(l, "gps")) gps_on = yes;
         else if (!strcmp(l, "apn") && *v) scopy(apn, v, sizeof(apn));
+        else if (!strcmp(l, "speed")) { u32 k = 0; for (const char *q = v; *q >= '0' && *q <= '9'; q++) k = k * 10 + (u32)(*q - '0'); if (k == 9600 || k == 115200 || k == 230400 || k == 460800 || k == 921600) dbaud = k; }
         else if (!strcmp(l, "apn_user")) scopy(apn_user, strcmp(v, "none") ? v : "", sizeof(apn_user));
         else if (!strcmp(l, "apn_pass")) scopy(apn_pass, strcmp(v, "none") ? v : "", sizeof(apn_pass));
         else if (!strcmp(l, "mqtt")) mq_on = yes;
@@ -217,6 +221,7 @@ static int save(void)
     { char d[8]; int k = ans_max, m = 0; char r[8]; int rn = 0; do { r[rn++] = '0' + k % 10; k /= 10; } while (k); while (rn) d[m++] = r[--rn]; d[m] = 0; P("answer_max "); P(d); P("\r\n"); }
     P("pin "); P(pin[0] ? pin : "none"); P("\r\n");
     P("apn "); P(apn); P("\r\n");
+    { char d[12]; u32 k = dbaud; int m = 0; char t[12]; int tn = 0; do { t[tn++] = (char)('0' + k % 10); k /= 10; } while (k); while (tn) d[m++] = t[--tn]; d[m] = 0; P("speed "); P(d); P("\r\n"); }
     P("apn_user "); P(apn_user[0] ? apn_user : "none"); P("\r\n");
     P("apn_pass "); P(apn_pass[0] ? apn_pass : "none"); P("\r\n");
     ONOFF("sms_alarm", sms_alarm); ONOFF("sms_arm", sms_arm); ONOFF("sms_disarm", sms_disarm);
@@ -246,7 +251,7 @@ static void stop(void)
     if (!uart_modem_owned()) return;
     uart_modem_close();
     ready = 0;
-    dm = 0; dend = 0; dwant = 0;
+    dm = 0; dend = 0; dwant = 0; dfast = 0;
 }
 
 void modem_boot(void)
@@ -265,7 +270,7 @@ void modem_data_close(void) { dend = 1; }                                  /* PP
 const char *modem_apn_user(void) { return apn_user; }
 const char *modem_apn_pass(void) { return apn_pass; }
 int  modem_data_ready(void) { return on && ready; }
-int  ppp_hw_read(void) { return rx_get(); }
+int  ppp_hw_read(void) { modem_rx_pump(); return rx_get(); }   /* 0.172: drain the 8-byte FIFO while a packet is parsed */
 void ppp_hw_write(const unsigned char *b, int n)
 {
     for (int i = 0; i < n; i++) { uart_modem_putc(b[i]); if ((i & 3) == 3) modem_rx_pump(); }   /* the 8-byte RX FIFO must not overflow meanwhile */
@@ -749,9 +754,17 @@ static void job_end(int ok)
     if (!ok) {
         if (cur.purpose == P_PROBE) {                     /* nobody at 9600: try 115200 once */
             if (++probes == 3) { baud = 115200; uart_modem_baud(115200); }
-            if (probes == 6) { baud = 9600; uart_modem_baud(9600); probes = 0;
+            if (probes == 6 && dbaud != 115200 && dbaud != 9600) { baud = dbaud; uart_modem_baud(dbaud); }   /* left at the data speed */
+            if (probes == (dbaud != 115200 && dbaud != 9600 ? 9 : 6)) { baud = 9600; uart_modem_baud(9600); probes = 0;
                                scopy(lasterr, "the modem does not answer (wires? power?)", sizeof(lasterr)); }
             at("AT", P_PROBE, 600);
+        } else if (cur.purpose == P_DBAUD) {
+            kprintf("\n[MODEM] speed switch to %u baud failed - the data call stays at 9600\n", (unsigned)dbaud);
+            lasterr[0] = 0;
+        } else if (cur.purpose == P_DBACK) {
+            uart_modem_baud(9600); dfast = 0; lasterr[0] = 0;
+            kprintf("\n[MODEM] no answer after the data call - starting again\n");
+            start();
         } else if (cur.purpose == P_CSQ || cur.purpose == P_CREG) {
             if (++misses >= 3) { kprintf("\n[MODEM] no answer - starting again\n"); misses = 0; start(); }
         } else if (cur.purpose == P_CEREG) { no_cereg = 1; ereg = -1; lasterr[0] = 0;   /* a 2G modem: no such command */
@@ -787,6 +800,8 @@ static void job_end(int ok)
         at("AT&W", P_NONE, 1000);
         at("AT", P_PROBE, 600);
         break;
+    case P_DBAUD: uart_modem_baud(dbaud); dfast = 1; break;   /* the modem changed speed after its OK */
+    case P_DBACK: uart_modem_baud(9600); dfast = 0; break;
     case P_GPSPWR: gps_state = 1; break;
     case P_GPS:
         for (int i = 0; i < rn; i++) if (!strncmp(rbuf[i], "+CGNSSINFO:", 11) || !strncmp(rbuf[i], "+CGPSINFO:", 10)) gps_line(strchr(rbuf[i], ':') + 1);
@@ -998,7 +1013,8 @@ static void data_poll(void)
     rxt = rxh; ll = 0;
     tx("ATH\r"); dm = 0; dm_hold = t + 3000000ULL;
     busy = 0;
-    at("AT", P_NONE, 1000);
+    if (dfast) at("AT+IPR=9600", P_DBACK, 3000);       /* back to the slow, safe speed for the AT dialogue */
+    else at("AT", P_NONE, 1000);
 }
 
 void modem_poll(void)
@@ -1077,6 +1093,14 @@ void modem_poll(void)
         for (q = apn; *q && n < 70; q++) c[n++] = *q;
         c[n++] = '"'; c[n] = 0;
         dm = 1; dm_dials++;
+        if (dbaud != 9600 && !dfast) {                    /* 0.172: faster for the data call; the modem answers OK at the old speed first */
+            char sp[24]; int k = 0; u32 v = dbaud; char t[12]; int tn = 0;
+            for (const char *p2 = "AT+IPR="; *p2; ) sp[k++] = *p2++;
+            do { t[tn++] = (char)('0' + v % 10); v /= 10; } while (v);
+            while (tn) sp[k++] = t[--tn];
+            sp[k] = 0;
+            at(sp, P_DBAUD, 2000);
+        }
         push(J_AT, P_NONE, 0, c, 5000);
         push(J_DATA, P_NONE, 0, 0, 40000);
     }
@@ -1137,6 +1161,7 @@ static void show(void)
     kprintf("modem: %s\n", b);
     if (on) kprintf("  model %s, SIM %s, %u SMS sent, %u failed, %u received, %u calls\n", model[0] ? model : "?",
                     sim == 1 ? "ready" : sim == 2 ? "wants a PIN" : "?", sent_ok, sent_fail, got_in, calls);
+    kprintf("  data speed %u baud ('modem speed 9600|115200|230400|460800|921600'), UART overruns %u, ring drops %u\n", (unsigned)dbaud, uart_modem_overruns(), (unsigned)rx_drops);
     kprintf("  data (PPP, 'net lte'): APN '%s'%s%s, %u dials, %u failed, now %s\n", apn, apn_user[0] ? ", user " : "", apn_user, dm_dials, dm_fail,
             dm == 2 ? "connected" : dm == 1 ? "dialing" : dm == 3 ? "leaving data mode" : "not in use");
     kprintf("  numbers:");
@@ -1206,6 +1231,13 @@ void modem_cmd(int argc, char **argv)
             changed = 1;
         }
         kprintf("APN '%s'%s%s (data over LTE: 'net lte auto|on'; the operator's APN, e.g. internet)\n", apn, apn_user[0] ? ", user " : "", apn_user);
+    } else if (!strcmp(a, "speed")) {
+        if (argc > 2) {
+            u32 k = 0; for (const char *q = argv[2]; *q >= '0' && *q <= '9'; q++) k = k * 10 + (u32)(*q - '0');
+            if (k == 9600 || k == 115200 || k == 230400 || k == 460800 || k == 921600) { dbaud = k; changed = 1; }
+            else { kprintf("speed: 9600, 115200, 230400, 460800 or 921600\n"); return; }
+        }
+        kprintf("data speed %u baud (command mode always 9600; higher = faster but the 8-byte UART FIFO may overrun: see the overrun count in 'modem')\n", (unsigned)dbaud);
     } else if (!strcmp(a, "number") && argc > 3) {
         if (!strcmp(argv[2], "add")) {
             if (nn >= MAXNUM) { kprintf("at most %d numbers\n", MAXNUM); return; }

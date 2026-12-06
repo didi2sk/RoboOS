@@ -49,6 +49,7 @@ void uart_modem_open(u32 baud);          /* 0.144: GSM/LTE modem on GPIO14/15 (m
 void uart_modem_close(void);
 void uart_modem_baud(u32 baud);
 void uart_modem_putc(u8 c);
+unsigned uart_modem_overruns(void);
 int  uart_modem_getc(void);              /* -1 = nothing */
 int  uart_modem_owned(void);
 void modem_boot(void);                   /* modem.c */
