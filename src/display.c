@@ -483,7 +483,7 @@ static void status_draw(void)
             ap(l[2], ap(l[2], 0, d), t + 11);
         }
     } else ap(l[2], ap(l[2], 0, "RoboOS "), os_version());
-    if (link_up()) { if (link_wifi()) ap(l[3], ap(l[3], 0, "WiFi "), wifi_ssid()); else ap(l[3], 0, "Ethernet"); }
+    if (link_up()) { if (link_lte()) ap(l[3], 0, "LTE"); else if (link_wifi()) ap(l[3], ap(l[3], 0, "WiFi "), wifi_ssid()); else ap(l[3], 0, "Ethernet"); }
     else ap(l[3], ap(l[3], 0, "RoboOS "), os_version());
     for (int r = 0; r < rows; r++) set_row(r, "");
     if (rows == 1) set_row(0, have_ip ? l[1] : l[2]);

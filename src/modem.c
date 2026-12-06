@@ -72,7 +72,7 @@ static void tx(const char *s) { for (; *s; s++) uart_modem_putc((u8)*s); }
 
 /* ---------------- jobs ---------------- */
 
-enum { J_AT, J_SMS, J_DIAL, J_READ };
+enum { J_AT, J_SMS, J_DIAL, J_READ, J_DATA };
 enum { P_NONE, P_PROBE, P_ATI, P_CPIN, P_CSQ, P_CREG, P_COPS, P_READ, P_RAW, P_IPR, P_CEREG, P_GPSPWR, P_GPS, P_MQAT, P_ANS, P_HUP, P_MQDIAL, P_LAST };
 /* 0.158 LTE modules (owner's A7670E): the packet side registers on its own (+CEREG) - on an LTE-only cell +CREG can
  * stay 0 / 2 while the module is on the network. reg = the better of the two; a modem without CEREG (SIM800) is asked once. */
@@ -93,6 +93,15 @@ static volatile int g_mq;                                 /* a new position for 
 static u64 next_gps;
 static void GL(void) { while (__atomic_test_and_set(&gk, __ATOMIC_ACQUIRE)) ; }
 static void GU(void) { __atomic_clear(&gk, __ATOMIC_RELEASE); }
+/* 0.170 data over PPP (ATD*99#): the netdev policy (core 1) asks with modem_data_want(); core 0 dials from modem_poll when
+ * the AT queue is idle. dm: 0 command mode, 1 dialing, 2 data mode (core 1 owns the ring and runs PPP), 3 leaving
+ * (guard time, +++, ATH). Any queued AT job (SMS, call, GPS ask, status) ends the data session first - the AT port
+ * is the same wire - and the netdev side dials again when the queue is empty. */
+static char apn[40] = "internet", apn_user[24], apn_pass[24];
+static volatile int dm, dwant, dend;
+static u64 dm_at, dm_hold;
+static int dm_step;
+static u32 dm_dials, dm_fail;
 struct job { u8 type, purpose; char a[24]; char text[164]; int ms; };
 #define NJ 16
 static struct job jq[NJ];
@@ -178,6 +187,9 @@ static void load(void)
         else if (!strcmp(l, "call")) do_call = yes;
         else if (!strcmp(l, "commands")) cmds = yes;
         else if (!strcmp(l, "gps")) gps_on = yes;
+        else if (!strcmp(l, "apn") && *v) scopy(apn, v, sizeof(apn));
+        else if (!strcmp(l, "apn_user")) scopy(apn_user, strcmp(v, "none") ? v : "", sizeof(apn_user));
+        else if (!strcmp(l, "apn_pass")) scopy(apn_pass, strcmp(v, "none") ? v : "", sizeof(apn_pass));
         else if (!strcmp(l, "mqtt")) mq_on = yes;
         else if (!strcmp(l, "mqtt_sms")) mq_sms = yes;
         else if (!strcmp(l, "mqtt_call")) mq_call = yes;
@@ -204,6 +216,9 @@ static int save(void)
     }
     { char d[8]; int k = ans_max, m = 0; char r[8]; int rn = 0; do { r[rn++] = '0' + k % 10; k /= 10; } while (k); while (rn) d[m++] = r[--rn]; d[m] = 0; P("answer_max "); P(d); P("\r\n"); }
     P("pin "); P(pin[0] ? pin : "none"); P("\r\n");
+    P("apn "); P(apn); P("\r\n");
+    P("apn_user "); P(apn_user[0] ? apn_user : "none"); P("\r\n");
+    P("apn_pass "); P(apn_pass[0] ? apn_pass : "none"); P("\r\n");
     ONOFF("sms_alarm", sms_alarm); ONOFF("sms_arm", sms_arm); ONOFF("sms_disarm", sms_disarm);
     ONOFF("call", do_call); ONOFF("commands", cmds); ONOFF("gps", gps_on);
     ONOFF("mqtt", mq_on); ONOFF("mqtt_sms", mq_sms); ONOFF("mqtt_call", mq_call); ONOFF("mqtt_at", mq_at); ONOFF("mqtt_any_sms", mq_any_sms); ONOFF("mqtt_any_call", mq_any_call); ONOFF("mqtt_in_any", mq_in_any);
@@ -231,6 +246,7 @@ static void stop(void)
     if (!uart_modem_owned()) return;
     uart_modem_close();
     ready = 0;
+    dm = 0; dend = 0; dwant = 0;
 }
 
 void modem_boot(void)
@@ -240,6 +256,22 @@ void modem_boot(void)
     kprintf("modem: on GPIO14/15 (pins 8 TX / 10 RX), 9600 baud - the serial console is off now ('modem off' gives it back)\n");
     start();
 }
+
+/* ---- 0.170 data call API (netdev.c, core 1) ---- */
+void modem_data_want(int w) { dwant = w; }
+int  modem_data_state(void) { return dm; }
+int  modem_data_pending(void) { return jh != jt; }                          /* an AT job is waiting: the line is needed */
+void modem_data_close(void) { dend = 1; }                                  /* PPP is closed: leave data mode (core 0 does the +++) */
+const char *modem_apn_user(void) { return apn_user; }
+const char *modem_apn_pass(void) { return apn_pass; }
+int  modem_data_ready(void) { return on && ready; }
+int  ppp_hw_read(void) { return rx_get(); }
+void ppp_hw_write(const unsigned char *b, int n)
+{
+    for (int i = 0; i < n; i++) { uart_modem_putc(b[i]); if ((i & 3) == 3) modem_rx_pump(); }   /* the 8-byte RX FIFO must not overflow meanwhile */
+    modem_rx_pump();
+}
+unsigned long long ppp_hw_us(void) { return timer_us(); }
 
 static void init_cmds(void)                               /* after the first OK */
 {
@@ -688,6 +720,14 @@ static void sms_in(const char *from, const char *text);
 static void job_end(int ok)
 {
     busy = 0;
+    if (cur.type == J_DATA) {
+        if (!ok) {
+            dm = 0; dm_fail++; dm_hold = timer_us() + 20000000ULL;
+            kprintf("\n[MODEM] data call failed: %s\n", lasterr[0] ? lasterr : "no answer");
+            at("ATH", P_HUP, 5000);
+        }
+        return;
+    }
     if (cur.type == J_SMS) {
         if (ok) sent_ok++; else sent_fail++;
         if (!ok) kprintf("\n[MODEM] SMS to %s NOT sent: %s\n", cur.a, lasterr[0] ? lasterr : "no answer");
@@ -818,6 +858,7 @@ static void job_end(int ok)
 static void line(const char *l)
 {
     if (!l[0]) return;
+    if (busy && cur.type == J_DATA && !strncmp(l, "CONNECT", 7)) { __atomic_store_n(&dm, 2, __ATOMIC_RELEASE); job_end(1); return; }   /* PPP starts: the line is the data path now (bytes already in the ring are PPP) */
     /* unsolicited */
     if (!strncmp(l, "+CMTI:", 6)) {                       /* +CMTI: "SM",3 */
         const char *c = strrchr(l, ',');
@@ -930,6 +971,9 @@ static void start_job(void)
         tx("AT+CMGS=\""); tx(cur.a); tx("\"\r");
         phase = 1;
         deadline = timer_us() + 5000000;
+    } else if (cur.type == J_DATA) {
+        tx("ATD*99#\r");
+        deadline = timer_us() + 40000000ULL;
     } else if (cur.type == J_DIAL) {
         tx("ATD"); tx(cur.a); tx(";\r");
         deadline = timer_us() + 20000000;
@@ -941,16 +985,33 @@ static void start_job(void)
     }
 }
 
+/* core 0: while in data mode (dm 2) or leaving it (dm 3) */
+static void data_poll(void)
+{
+    u64 t = timer_us();
+    if (dm == 2) {
+        if (dend) { dend = 0; dm = 3; dm_step = 0; dm_at = t + 1100000; }      /* PPP is closed (core 1): guard time, +++, guard time */
+        return;
+    }
+    if (t < dm_at) return;
+    if (dm_step == 0) { rxt = rxh; tx("+++"); dm_step = 1; dm_at = t + 1100000; return; }
+    rxt = rxh; ll = 0;
+    tx("ATH\r"); dm = 0; dm_hold = t + 3000000ULL;
+    busy = 0;
+    at("AT", P_NONE, 1000);
+}
+
 void modem_poll(void)
 {
     static int in;
     if (!loaded) load();
     if (!on || in) return;
     in = 1;
+    if (dm >= 2) { data_poll(); in = 0; return; }
     int c;
     while ((c = rx_get()) >= 0) {
         if (c == '\r') continue;
-        if (c == '\n') { lb[ll] = 0; line(lb); ll = 0; continue; }
+        if (c == '\n') { lb[ll] = 0; line(lb); ll = 0; if (dm == 2) break; continue; }
         if (ll < (int)sizeof(lb) - 1) lb[ll++] = (char)c;
         if (busy && cur.type == J_SMS && phase == 1 && ll >= 1 && lb[0] == '>') {   /* the text prompt */
             ll = 0;
@@ -963,6 +1024,7 @@ void modem_poll(void)
             deadline = timer_us() + 60000000;
         }
     }
+    if (dm == 2) { in = 0; return; }
     u64 t = timer_us();
     if (busy && t > deadline) {
         if (cur.type == J_SMS && phase == 1) uart_modem_putc(0x1B);   /* Esc: leave the text prompt */
@@ -1007,6 +1069,17 @@ void modem_poll(void)
         if (call_idx >= nn) call_idx = -1;
         else { push(J_DIAL, P_NONE, nums[call_idx++], 0, 20000); call_next = ~0ULL; }
     }
+    if (dwant && ready && dm == 0 && !busy && jh == jt && cs == 0 && call_idx < 0 && t >= dm_hold &&
+        (reg == 1 || reg == 5 || ereg == 1 || ereg == 5)) {              /* 0.170: dial the data call */
+        char c[80]; int n = 0;
+        const char *q = "AT+CGDCONT=1,\"IP\",\"";
+        while (*q) c[n++] = *q++;
+        for (q = apn; *q && n < 70; q++) c[n++] = *q;
+        c[n++] = '"'; c[n] = 0;
+        dm = 1; dm_dials++;
+        push(J_AT, P_NONE, 0, c, 5000);
+        push(J_DATA, P_NONE, 0, 0, 40000);
+    }
     in = 0;
 }
 
@@ -1045,6 +1118,7 @@ int modem_info(char *b, int max)
         d[k++] = ','; d[k++] = ' '; d[k++] = '-'; int q = 0; do { r[q++] = (char)('0' + x % 10); x /= 10; } while (x);
         while (q) d[k++] = r[--q]; d[k] = 0; A(d); A(" dBm"); }
     if (ereg == 1 || ereg == 5) A(", LTE");
+    if (dm == 2) A(", data link (PPP)"); else if (dm == 1) A(", dialing data");
     if (reg == 1) A(", home network"); else if (reg == 5) A(", roaming"); else if (reg == 2) A(", searching");
     else if (reg == 3) A(", REFUSED by the network"); else if (reg == 0) A(", not registered");
     if (lasterr[0]) { A(" - "); A(lasterr); }
@@ -1063,6 +1137,8 @@ static void show(void)
     kprintf("modem: %s\n", b);
     if (on) kprintf("  model %s, SIM %s, %u SMS sent, %u failed, %u received, %u calls\n", model[0] ? model : "?",
                     sim == 1 ? "ready" : sim == 2 ? "wants a PIN" : "?", sent_ok, sent_fail, got_in, calls);
+    kprintf("  data (PPP, 'net lte'): APN '%s'%s%s, %u dials, %u failed, now %s\n", apn, apn_user[0] ? ", user " : "", apn_user, dm_dials, dm_fail,
+            dm == 2 ? "connected" : dm == 1 ? "dialing" : dm == 3 ? "leaving data mode" : "not in use");
     kprintf("  numbers:");
     for (int i = 0; i < nn; i++) { kprintf(" %s", nums[i]); if (nans[i]) kprintf("(answers after %d s)", nans[i]); }
     kprintf("%s\n", nn ? "" : " none ('modem number add +421...')");
@@ -1122,6 +1198,14 @@ void modem_cmd(int argc, char **argv)
         if (w && !on) { on = 1; start(); kprintf("modem on: the serial console is off now (HDMI + keyboard stay)\n"); }
         else if (!w && on) { on = 0; stop(); kprintf("modem off: the serial console is back\n"); }
         changed = 1;
+    } else if (!strcmp(a, "apn")) {
+        if (argc > 2) {
+            scopy(apn, argv[2], sizeof(apn));
+            scopy(apn_user, argc > 3 && strcmp(argv[3], "none") ? argv[3] : "", sizeof(apn_user));
+            scopy(apn_pass, argc > 4 && strcmp(argv[4], "none") ? argv[4] : "", sizeof(apn_pass));
+            changed = 1;
+        }
+        kprintf("APN '%s'%s%s (data over LTE: 'net lte auto|on'; the operator's APN, e.g. internet)\n", apn, apn_user[0] ? ", user " : "", apn_user);
     } else if (!strcmp(a, "number") && argc > 3) {
         if (!strcmp(argv[2], "add")) {
             if (nn >= MAXNUM) { kprintf("at most %d numbers\n", MAXNUM); return; }

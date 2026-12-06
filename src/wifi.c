@@ -1547,7 +1547,7 @@ void wifi_cmd(int argc, char **argv)
         int c = (int)le32(ch);
         kprintf("  connected to %s, channel %d (%s GHz), signal %d dBm%s%s\n", j_ssid, c, c > 14 ? "5" : "2.4",
                 (int)(r[0] | r[1] << 8 | r[2] << 16 | (u32)r[3] << 24),
-                host_sup ? ", WPA2 by RoboOS" : "", link_wifi() ? ", carries the network now" : " (Ethernet carries the network)");
+                host_sup ? ", WPA2 by RoboOS" : "", link_wifi() == 1 ? ", carries the network now" : " (Ethernet carries the network)");
     } else if (j_ssid[0]) {
         kprintf("  not connected (%s)%s\n", j_ssid, j_want ? " - trying again by itself ('wifi leave' stops it)" : "");
         wpa_diag();
