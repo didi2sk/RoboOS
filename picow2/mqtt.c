@@ -199,7 +199,8 @@ void mqtt_tick(void) {
     if ((int32_t)(now - next_state) >= 0) {
         next_state = now + 30000;
         const sens_t *s = sensors_get();
-        char js[300] = "{";
+        char js[340] = "{";
+        { char tb[24]; clock_text(tb, sizeof tb); if (tb[0]) safe_cat(js, sizeof js, "\"time\":\"%s\",", tb); }
         if (s->temp_ok) safe_cat(js, sizeof js, "\"temp\":%.2f,", (double)s->temp);
         if (s->hum_ok) safe_cat(js, sizeof js, "\"hum\":%.1f,", (double)s->hum);
         if (s->press_ok) safe_cat(js, sizeof js, "\"press\":%.1f,", (double)s->press);

@@ -43,10 +43,12 @@ static void shell_line(char *l) {
     if (!strcmp(l, "help")) {
         puts("show | status | set <key> <value> | save | reboot | defaults\n"
              "keys: name ssid psk token mqtt_host mqtt_port mqtt_user mqtt_pass phone code modem(on|off) modem_baud\n"
+             "      ntp_host tz(minutes, 60 = CET) dst(on|off)\n"
              "      exit_s entry_s siren_s doorbell(on|off) zone1..zone4 (instant|delay|24h|interior|off [no])\n"
              "arm <code> | home <code> | disarm <code> | ring | sms <number> <text> | call <number> | hangup");
     } else if (!strcmp(l, "show")) config_dump(out_line);
     else if (!strcmp(l, "status")) {
+        { char tb[24]; printf("time %s\n", clock_synced() ? clock_text(tb, sizeof tb) : "not set (no NTP yet)"); }
         printf("wifi %s %s rssi %d | mqtt %s | alarm %s | modem %s\n", wifi_up() ? "up" : "down", ip_text(), wifi_rssi(), mqtt_up() ? "up" : "down",
                alarm_state_name(), cfg.modem_on ? (modem_ready() ? "ready" : "starting") : "off");
         const sens_t *s = sensors_get();
@@ -117,7 +119,7 @@ int main(void) {
         cyw43_arch_lwip_begin();         /* callbacks of the web server / MQTT must not run while the polls touch shared state */
         alarm_poll(); modem_poll(); sensors_poll();
         cyw43_arch_lwip_end();
-        mqtt_tick();
+        mqtt_tick(); clock_poll();
         uint32_t now = ms_now();
         if (now - led_at >= (wifi_up() ? 1000u : 200u)) { led_at = now; led = !led; cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, led); }
         if (reboot_at && (int32_t)(now - reboot_at) >= 0) { watchdog_reboot(0, 0, 0); for (;;) {} }

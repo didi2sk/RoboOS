@@ -59,8 +59,9 @@ static void jok(conn_t *c, const char *msg) {
 static void status_json(void) {
     const sens_t *s = sensors_get();
     rs[0] = 0;
-    safe_cat(rs, RS_MAX, "{\"name\":\"%s\",\"version\":\"" VERSION "\",\"uptime\":%lu,\"wifi\":{\"up\":%s,\"ip\":\"%s\",\"rssi\":%d},\"mqtt\":%s,",
-             cfg.name, (unsigned long)(ms_now() / 1000), wifi_up() ? "true" : "false", ip_text(), wifi_rssi(), mqtt_up() ? "true" : "false");
+    char tb[24]; clock_text(tb, sizeof tb);
+    safe_cat(rs, RS_MAX, "{\"time\":\"%s\",\"unix\":%lu,\"name\":\"%s\",\"version\":\"" VERSION "\",\"uptime\":%lu,\"wifi\":{\"up\":%s,\"ip\":\"%s\",\"rssi\":%d},\"mqtt\":%s,",
+             tb, (unsigned long)clock_now(), cfg.name, (unsigned long)(ms_now() / 1000), wifi_up() ? "true" : "false", ip_text(), wifi_rssi(), mqtt_up() ? "true" : "false");
     safe_cat(rs, RS_MAX, "\"alarm\":{\"state\":\"%s\",\"zones\":[", alarm_state_name());
     for (int z = 0; z < NZONES; z++) safe_cat(rs, RS_MAX, "%s%s", z ? "," : "", zone_open(z) ? "true" : "false");
     char ev[160]; json_esc(ev, sizeof ev, alarm_last_event());
@@ -83,6 +84,7 @@ static void page(conn_t *c) {
         "h1{font-size:20px}.t{display:flex;flex-wrap:wrap;gap:8px}.c{background:#1c232b;border-radius:8px;padding:10px 14px;min-width:120px}"
         ".c b{display:block;font-size:19px}button{background:#2b6cb0;color:#fff;border:0;border-radius:6px;padding:8px 12px;margin:3px;font-size:14px}"
         ".r{background:#c53030}.o{color:#f6ad55}</style><main><h1>%s <small>Pico 2 W v" VERSION "</small></h1><div class=t>", cfg.name, cfg.name);
+    { char tb[24]; clock_text(tb, sizeof tb); if (tb[0]) safe_cat(rs, RS_MAX, "<div class=c>Time<b>%s</b></div>", tb + 11); }
     safe_cat(rs, RS_MAX, "<div class=c>Alarm<b>%s</b></div><div class=c>WiFi<b>%d dBm</b></div><div class=c>MQTT<b>%s</b></div>", alarm_state_name(), wifi_rssi(), mqtt_up() ? "connected" : "off");
     if (s->temp_ok) safe_cat(rs, RS_MAX, "<div class=c>Temperature<b>%.1f &deg;C</b></div>", (double)s->temp);
     if (s->hum_ok) safe_cat(rs, RS_MAX, "<div class=c>Humidity<b>%.0f %%</b></div>", (double)s->hum);
@@ -114,8 +116,8 @@ static void handle(conn_t *c, char *method, char *path, const char *auth, char *
     if (!post && !strcmp(path, "/api/out")) { snprintf(rs, RS_MAX, "{\"outputs\":[%d,%d]}", out_get(0), out_get(1)); send_resp(c, 200, "application/json", rs); return; }
     if (!post && !strcmp(path, "/api/config")) {
         rs[0] = 0;
-        safe_cat(rs, RS_MAX, "{\"name\":\"%s\",\"ssid\":\"%s\",\"mqtt_host\":\"%s\",\"mqtt_port\":%u,\"phone\":\"%s\",\"modem\":%s,\"modem_baud\":%lu,\"exit_s\":%u,\"entry_s\":%u,\"siren_s\":%u,\"doorbell\":%s}",
-                 cfg.name, cfg.ssid, cfg.mqtt_host, cfg.mqtt_port, cfg.phone, cfg.modem_on ? "true" : "false", (unsigned long)cfg.modem_baud, cfg.exit_s, cfg.entry_s, cfg.siren_s, cfg.doorbell_on ? "true" : "false");
+        safe_cat(rs, RS_MAX, "{\"name\":\"%s\",\"ssid\":\"%s\",\"ntp_host\":\"%s\",\"tz\":%d,\"dst\":%s,\"mqtt_host\":\"%s\",\"mqtt_port\":%u,\"phone\":\"%s\",\"modem\":%s,\"modem_baud\":%lu,\"exit_s\":%u,\"entry_s\":%u,\"siren_s\":%u,\"doorbell\":%s}",
+                 cfg.name, cfg.ssid, cfg.ntp_host, cfg.tz_min, cfg.dst ? "true" : "false", cfg.mqtt_host, cfg.mqtt_port, cfg.phone, cfg.modem_on ? "true" : "false", (unsigned long)cfg.modem_baud, cfg.exit_s, cfg.entry_s, cfg.siren_s, cfg.doorbell_on ? "true" : "false");
         send_resp(c, 200, "application/json", rs); return;
     }
     if (!post) { jerr(c, 404, "not found"); return; }
@@ -147,7 +149,7 @@ static void handle(conn_t *c, char *method, char *path, const char *auth, char *
         return;
     }
     if (!strcmp(path, "/api/config")) {      /* {"ssid":"..","psk":"..", ..., "save":true} - changes need a reboot */
-        static const char *keys[] = { "name", "ssid", "psk", "token", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "phone", "code", "modem", "modem_baud", "exit_s", "entry_s", "siren_s", "doorbell", "zone1", "zone2", "zone3", "zone4" };
+        static const char *keys[] = { "name", "ssid", "psk", "token", "mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "phone", "code", "modem", "modem_baud", "ntp_host", "tz", "dst", "exit_s", "entry_s", "siren_s", "doorbell", "zone1", "zone2", "zone3", "zone4" };
         int n = 0;
         for (unsigned i = 0; i < sizeof keys / sizeof *keys; i++)
             if (json_get(body, keys[i], v2, sizeof v2)) { if (!config_set(keys[i], v2)) { jerr(c, 400, keys[i]); return; } n++; }

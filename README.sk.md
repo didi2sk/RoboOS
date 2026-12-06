@@ -1917,7 +1917,7 @@ qemu-system-aarch64 -M raspi3b -kernel kernel8.img -serial stdio -device usb-kbd
 
 ## RoboPico: rovnaké nápady na Pico 2 W
 
-V `picow2/` je **RoboPico**, malý univerzálny firmvér pre Raspberry Pi Pico 2 W (RP2350, Pico SDK + lwIP, nový kód, nie port tohto jadra): web stránka + JSON API + GPIO, MQTT + Home Assistant discovery, I2C senzory (BME280 / AHT20), alarm + zvonček, GSM / LTE modem (SMS, hovory). Rovnaké témy (`roboos/<meno>/...`) a API s tokenom ako RoboOS. Zostavuje sa bez varovaní, ale **na reálnej doske zatiaľ nie je otestovaný**. Pozri `picow2/README.md` (po anglicky).
+V `picow2/` je **RoboPico**, malý univerzálny firmvér pre Raspberry Pi Pico 2 W (RP2350, Pico SDK + lwIP, nový kód, nie port tohto jadra): web stránka + JSON API + GPIO, MQTT + Home Assistant discovery, I2C senzory (BME280 / AHT20), alarm + zvonček, GSM / LTE modem (SMS, hovory). Vrátane NTP času. Rovnaké témy (`roboos/<meno>/...`) a API s tokenom ako RoboOS. Zostavuje sa bez varovaní, ale **na reálnej doske zatiaľ nie je otestovaný**. Pozri `picow2/README.md` (po anglicky).
 
 ## Nápady do budúcna
 - ďalšie rozloženia klávesnice (aj font s diakritikou)
