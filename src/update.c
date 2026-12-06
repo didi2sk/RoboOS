@@ -178,6 +178,31 @@ void upload_poll(void)
     __atomic_store_n(&upl.state, 3, __ATOMIC_RELEASE);
 }
 
+/* 0.173 shell: wget <url> [-k] [file] - download, optionally save, and print the speed (for testing the LTE / WiFi link) */
+void cmd_wget(int argc, char **argv)
+{
+    const char *url = 0, *file = 0;
+    int insecure = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-k")) insecure = 1;
+        else if (!url) url = argv[i];
+        else file = argv[i];
+    }
+    if (!url) { kprintf("usage: wget <url> [-k] [file]   (-k = do not check the certificate; max 16 MB; no file = only measure the speed)\n"); return; }
+    u64 t0 = timer_us();
+    long n = fetch_url(url, UPLOAD_BUF, UPLOAD_MAX, insecure);
+    u64 us = timer_us() - t0;
+    if (n < 0) { kprintf("download failed: %s\n", fetch_err); return; }
+    u32 ms = (u32)(us / 1000); if (!ms) ms = 1;
+    kprintf("%ld bytes in %u.%02u s = %u KB/s\n", n, ms / 1000, (ms % 1000) / 10, (u32)((u64)n * 1000 / ms / 1024));
+    if (file) {
+        char p[100];
+        if (path_abs(file, p, sizeof(p))) { kprintf("bad file name\n"); return; }
+        if (!fat_mounted() || fat_write_file(p, UPLOAD_BUF, (u32)n)) kprintf("not saved (no SD card?)\n");
+        else kprintf("saved as %s\n", p);
+    }
+}
+
 /* shell: update | update restore */
 void cmd_update(int argc, char **argv)
 {
