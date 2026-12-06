@@ -608,6 +608,7 @@ extern struct upload upl;
 #define UPLOAD_MAX (16u << 20)
 void upload_poll(void);            /* core 0 */
 void cmd_update(int argc, char **argv);
+void cmd_wget(int argc, char **argv);
 int  update_web_request(int install, int force);   /* 0.122: core 1 - 0 queued, -1 busy */
 void update_web_poll(void);                    /* core 0, con_trygetc */
 int  update_web_json(char *b, int max);

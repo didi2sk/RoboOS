@@ -795,6 +795,7 @@ static const struct cmd cmds[] = {
     { "mkdir",  "<dir>",                "make a directory",                cmd_mkdir  },
     { "rm",     "[-f] <file|dir>",      "delete a file or an empty directory", cmd_rm },
     { "cat",    "<file>",               "print a text file",               cmd_cat    },
+    { "wget", "<url> [-k] [file]", "download a file over HTTP(S) and show the speed", cmd_wget },
     { "update", "[check|get|url|restore]", "kernel updates: download, or sent from a PC", cmd_update },
     { "edit",   "<file>",               "full-screen text editor",         cmd_edit   },
     { "run",    "<program>",            "run a .bin / .bas program",       cmd_run    },
