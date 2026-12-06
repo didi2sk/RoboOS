@@ -8,7 +8,7 @@
 #define LWIP_NETCONN                0
 #define LWIP_SOCKET                 0
 #define LWIP_TIMERS                 1
-#define LWIP_SINGLE_NETIF           1
+#define LWIP_SINGLE_NETIF           0
 
 /* memory: everything static, in the kernel BSS */
 #define MEM_ALIGNMENT               8

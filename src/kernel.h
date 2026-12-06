@@ -273,10 +273,15 @@ void link_set_off(int off);
 int  link_is_off(void);
 int  link_ip_wifi(void);
 /* 0.170 data over LTE (PPP through the modem) as a third link */
-int  link_lte(void);                                    /* 1 = the LTE data link carries the traffic now */
+int  link_lte_up(void);                                 /* PPP is up (its own lwIP interface, ip.c) */
+int  link_lte_default(int lan_usable, int inet);        /* 1 = the default route should be LTE */
+void lte_tick(int inet);                                /* inet: the LAN reaches the internet 1 / 0 / -1 unknown */
+int  lte_ip_send(const void *ip, int len);
+int  lte_ip_recv(void *buf, int max);
 void link_set_lte(int mode);                            /* 0 off, 1 auto (only when cable and WiFi are gone), 2 always */
 int  link_lte_mode(void);
-void link_lte_status(void);
+void link_lte_status(int lan_usable, int inet);
+void ip_lte_status(void);
 void modem_data_want(int w);
 int  modem_data_state(void);
 int  modem_data_pending(void);
