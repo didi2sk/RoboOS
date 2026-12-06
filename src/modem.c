@@ -30,6 +30,8 @@ static char nums[MAXNUM][20];
 static int nn;
 static char pin[12];
 static int sms_alarm = 1, sms_arm = 1, sms_disarm = 1, do_call = 1, cmds = 1;
+/* 0.164 MQTT side of the modem: topics set/sms set/call set/hangup set/answer set/at in, modem modem/sms modem/call modem/at out */
+static int mq_on = 1, mq_sms = 1, mq_call = 1, mq_at, mq_any;
 
 /* status */
 static char model[40], oper[28], lasterr[48];
@@ -67,7 +69,7 @@ static void tx(const char *s) { for (; *s; s++) uart_modem_putc((u8)*s); }
 /* ---------------- jobs ---------------- */
 
 enum { J_AT, J_SMS, J_DIAL, J_READ };
-enum { P_NONE, P_PROBE, P_ATI, P_CPIN, P_CSQ, P_CREG, P_COPS, P_READ, P_RAW, P_IPR, P_CEREG, P_GPSPWR, P_GPS, P_LAST };
+enum { P_NONE, P_PROBE, P_ATI, P_CPIN, P_CSQ, P_CREG, P_COPS, P_READ, P_RAW, P_IPR, P_CEREG, P_GPSPWR, P_GPS, P_MQAT, P_ANS, P_HUP, P_MQDIAL, P_LAST };
 /* 0.158 LTE modules (owner's A7670E): the packet side registers on its own (+CEREG) - on an LTE-only cell +CREG can
  * stay 0 / 2 while the module is on the network. reg = the better of the two; a modem without CEREG (SIM800) is asked once. */
 static int creg = -1, ereg = -1, no_cereg;
@@ -165,6 +167,11 @@ static void load(void)
         else if (!strcmp(l, "call")) do_call = yes;
         else if (!strcmp(l, "commands")) cmds = yes;
         else if (!strcmp(l, "gps")) gps_on = yes;
+        else if (!strcmp(l, "mqtt")) mq_on = yes;
+        else if (!strcmp(l, "mqtt_sms")) mq_sms = yes;
+        else if (!strcmp(l, "mqtt_call")) mq_call = yes;
+        else if (!strcmp(l, "mqtt_at")) mq_at = yes;
+        else if (!strcmp(l, "mqtt_any")) mq_any = yes;
     }
 }
 
@@ -180,6 +187,7 @@ static int save(void)
     P("pin "); P(pin[0] ? pin : "none"); P("\r\n");
     ONOFF("sms_alarm", sms_alarm); ONOFF("sms_arm", sms_arm); ONOFF("sms_disarm", sms_disarm);
     ONOFF("call", do_call); ONOFF("commands", cmds); ONOFF("gps", gps_on);
+    ONOFF("mqtt", mq_on); ONOFF("mqtt_sms", mq_sms); ONOFF("mqtt_call", mq_call); ONOFF("mqtt_at", mq_at); ONOFF("mqtt_any", mq_any);
     #undef P
     #undef ONOFF
     b[n] = 0;
@@ -391,6 +399,264 @@ int modem_gps_mqtt_next(char *sub, int smax, char *pl, int pmax, int *retain)
 }
 void modem_gps_resend(void) { if (g_fix_us) g_mq = 1; }
 
+/* ---------------- 0.164 MQTT: events out (core 0 makes them, core 1 publishes), commands in (core 1) ---------------- */
+
+struct mev { char sub[20]; u8 retain; char pl[440]; };
+#define NEV 8
+static struct mev evq[NEV];
+static int evh, evt;
+static volatile u8 evlk;
+static int cs, cs_in, cs_known;                           /* call state: 0 idle 1 ringing 2 dialing 3 active */
+static char cs_num[24];
+static u64 ring_last, ring_pub_at, cs_since;
+static int mq_hang_s = 60;
+static volatile int st_resend;
+
+static void ELK(void) { while (__atomic_test_and_set(&evlk, __ATOMIC_ACQUIRE)) ; }
+static void EUN(void) { __atomic_clear(&evlk, __ATOMIC_RELEASE); }
+
+struct jb { char *o; int n, max; };
+static void jb_s(struct jb *j, const char *s) { while (*s && j->n < j->max - 1) j->o[j->n++] = *s++; j->o[j->n] = 0; }
+static void jb_e(struct jb *j, const char *s)             /* a JSON string body (ASCII only, \n kept) */
+{
+    for (; *s && j->n < j->max - 8; s++) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') { j->o[j->n++] = '\\'; j->o[j->n++] = (char)c; }
+        else if (c == '\n') { j->o[j->n++] = '\\'; j->o[j->n++] = 'n'; }
+        else if (c >= 32 && c < 127) j->o[j->n++] = (char)c;
+        else if (c != '\r') j->o[j->n++] = '?';
+    }
+    j->o[j->n] = 0;
+}
+static void jb_n(struct jb *j, long v) { char d[16]; int k = 0; if (v < 0) { jb_s(j, "-"); v = -v; } do d[k++] = (char)('0' + v % 10); while ((v /= 10)); char t[2] = { 0, 0 }; while (k) { t[0] = d[--k]; jb_s(j, t); } }
+static void jb_kv(struct jb *j, const char *k, const char *v, int first)
+{
+    if (!first) jb_s(j, ",");
+    jb_s(j, "\""); jb_s(j, k); jb_s(j, "\":\""); jb_e(j, v); jb_s(j, "\"");
+}
+
+static void mev_push(const char *sub, const char *pl, int retain)
+{
+    ELK();
+    int n = (evh + 1) % NEV;
+    if (n == evt) evt = (evt + 1) % NEV;                  /* full: the oldest goes */
+    scopy(evq[evh].sub, sub, sizeof(evq[0].sub));
+    scopy(evq[evh].pl, pl, sizeof(evq[0].pl));
+    evq[evh].retain = (u8)retain;
+    evh = n;
+    EUN();
+}
+
+/* core 1 (mqtt.c): the next message for <base>/<sub> */
+int modem_mqtt_next(char *sub, int smax, char *pl, int pmax, int *retain)
+{
+    int r = 0;
+    ELK();
+    if (evt != evh) {
+        scopy(sub, evq[evt].sub, smax); scopy(pl, evq[evt].pl, pmax); *retain = evq[evt].retain;
+        evt = (evt + 1) % NEV; r = 1;
+    }
+    EUN();
+    return r;
+}
+int modem_mqtt_on(void) { if (!loaded) return 0; return on && mq_on; }
+void modem_mqtt_resend(void) { st_resend = 1; }
+
+static void now_text(char *t, int max)
+{
+    t[0] = 0;
+    u64 n = clock_now();
+    if (n && max > 24) clock_format(t, n, 1);
+}
+
+static const char *cs_name(void) { return cs == 1 ? "ringing" : cs == 2 ? "dialing" : cs == 3 ? "active" : "idle"; }
+
+static int known_number(const char *a) { for (int i = 0; i < nn; i++) if (digits_tail_same(nums[i], a)) return 1; return 0; }
+
+static void call_event(const char *reason)
+{
+    if (!mq_on) return;
+    char b[300]; struct jb j = { b, 0, sizeof(b) };
+    jb_s(&j, "{"); jb_kv(&j, "state", cs_name(), 1);
+    jb_kv(&j, "direction", cs ? (cs_in ? "in" : "out") : "", 0);
+    jb_kv(&j, "number", cs_num, 0);
+    jb_s(&j, ",\"known\":"); jb_s(&j, cs_known ? "true" : "false");
+    if (reason && reason[0]) jb_kv(&j, "reason", reason, 0);
+    char tt[32]; now_text(tt, sizeof(tt)); if (tt[0]) jb_kv(&j, "time", tt, 0);
+    jb_s(&j, "}");
+    mev_push("modem/call", b, 1);
+}
+
+static void call_set(int state, int incoming, const char *num, const char *reason)
+{
+    int was = cs;
+    cs = state; cs_since = timer_us();
+    if (incoming >= 0) cs_in = incoming;
+    if (num) { scopy(cs_num, num, sizeof(cs_num)); cs_known = known_number(num); }
+    if (state == 0 && was == 0) return;
+    call_event(reason);
+    if (state == 0) { cs_num[0] = 0; cs_known = 0; }
+}
+
+static void status_event(void)
+{
+    if (!mq_on) return;
+    char b[400]; struct jb j = { b, 0, sizeof(b) };
+    jb_s(&j, "{\"ready\":"); jb_s(&j, ready ? "true" : "false");
+    jb_kv(&j, "operator", oper, 0);
+    jb_s(&j, ",\"csq\":"); jb_n(&j, csq);
+    jb_s(&j, ",\"signal_dbm\":"); if (csq < 99) jb_n(&j, -113 + 2 * csq); else jb_s(&j, "null");
+    jb_s(&j, ",\"registered\":"); jb_s(&j, (reg == 1 || reg == 5) ? "true" : "false");
+    jb_kv(&j, "network", (ereg == 1 || ereg == 5) ? "LTE" : (reg == 1 || reg == 5) ? "GSM" : "", 0);
+    jb_s(&j, ",\"roaming\":"); jb_s(&j, reg == 5 ? "true" : "false");
+    jb_kv(&j, "model", model, 0);
+    jb_s(&j, ",\"sms_sent\":"); jb_n(&j, (long)sent_ok);
+    jb_s(&j, ",\"sms_failed\":"); jb_n(&j, (long)sent_fail);
+    jb_s(&j, ",\"sms_received\":"); jb_n(&j, (long)got_in);
+    jb_s(&j, ",\"calls\":"); jb_n(&j, (long)calls);
+    jb_kv(&j, "error", lasterr, 0);
+    jb_s(&j, "}");
+    mev_push("modem", b, 1);
+}
+
+static void sms_event(const char *from, const char *text, int known)
+{
+    if (!mq_on) return;
+    static char b[440]; struct jb j = { b, 0, sizeof(b) };
+    jb_s(&j, "{\"event_type\":\"received\""); jb_kv(&j, "from", from, 0);
+    jb_s(&j, ",\"known\":"); jb_s(&j, known ? "true" : "false");
+    char tt[32]; now_text(tt, sizeof(tt)); if (tt[0]) jb_kv(&j, "time", tt, 0);
+    jb_kv(&j, "text", text, 0);
+    jb_s(&j, "}");
+    mev_push("modem/sms", b, 0);
+}
+
+static void result_event(const char *sub, const char *what, const char *to, int ok, const char *err)
+{
+    if (!mq_on) return;
+    char b[300]; struct jb j = { b, 0, sizeof(b) };
+    jb_s(&j, "{"); jb_kv(&j, what, to, 1);
+    jb_s(&j, ",\"ok\":"); jb_s(&j, ok ? "true" : "false");
+    if (err && err[0]) jb_kv(&j, "error", err, 0);
+    jb_s(&j, "}");
+    mev_push(sub, b, 0);
+}
+
+static char atbuf[360];                                   /* the lines of a set/at command */
+static int atn;
+static char atcmd[100];
+
+static int has_brace(const char *p, int pl) { for (int i = 0; i < pl; i++) if (p[i] == '{') return 1; return 0; }
+
+/* a value of a JSON object in a payload: "key":"text" (or a bare number); 1 = found */
+static int jget(const char *p, int pl, const char *key, char *out, int max)
+{
+    int kl = (int)strlen(key);
+    for (int i = 0; i + kl + 2 < pl; i++) {
+        if (p[i] != '"' || strncmp(p + i + 1, key, (size_t)kl) || p[i + 1 + kl] != '"') continue;
+        int k = i + kl + 2;
+        while (k < pl && (p[k] == ' ' || p[k] == ':')) k++;
+        int n = 0;
+        if (k < pl && p[k] == '"') {
+            for (k++; k < pl && p[k] != '"' && n < max - 1; k++) {
+                if (p[k] == '\\' && k + 1 < pl) { k++; out[n++] = p[k] == 'n' ? '\n' : p[k] == 'r' ? '\r' : p[k] == 't' ? ' ' : p[k]; }
+                else out[n++] = p[k];
+            }
+        } else {
+            for (; k < pl && p[k] != ',' && p[k] != '}' && p[k] != ' ' && n < max - 1; k++) out[n++] = p[k];
+        }
+        out[n] = 0;
+        return 1;
+    }
+    return 0;
+}
+
+static int clean_number(const char *s, char *out, int max)   /* digits and a leading +, 4..19 of them; 1 = ok */
+{
+    int n = 0;
+    while (*s == ' ') s++;
+    for (; *s && *s != ' ' && n < max - 1; s++) {
+        if ((*s >= '0' && *s <= '9') || (*s == '+' && n == 0)) out[n++] = *s;
+        else return 0;
+    }
+    out[n] = 0;
+    return n >= 3 && n <= 19;
+}
+
+/* core 1 (mqtt.c): set/sms set/call set/hangup set/answer set/at; the payload is plain or JSON.
+ *   set/sms     "+421900123456 text..."  or {"to":"+421...","text":"..."}
+ *   set/call    "+421900123456"          or {"to":"+421...","seconds":60}   (seconds 0 = until hangup)
+ *   set/hangup  anything     set/answer  anything
+ *   set/at      "AT+CSQ"                 or {"cmd":"AT+CSQ"}   (only with 'modem set mqtt_at on')                   */
+void modem_mqtt_cmd(const char *what, const char *p, int pl)
+{
+    if (!on || !mq_on) return;
+    static char a[40], t[200];
+    if (!strcmp(what, "hangup")) {
+        call_idx = -1; hang_at = 0;
+        at("ATH", P_HUP, 5000);
+        return;
+    }
+    if (!strcmp(what, "answer")) {
+        at("ATA", P_ANS, 10000);
+        return;
+    }
+    if (!strcmp(what, "sms")) {
+        a[0] = t[0] = 0;
+        if (pl > 0 && has_brace(p, pl)) {
+            char to[40];
+            if (!jget(p, pl, "to", to, sizeof(to)) && !jget(p, pl, "number", to, sizeof(to))) to[0] = 0;
+            jget(p, pl, "text", t, sizeof(t));
+            scopy(a, to, sizeof(a));
+        } else {
+            int i = 0, n = 0;
+            while (i < pl && p[i] == ' ') i++;
+            while (i < pl && p[i] != ' ' && n < (int)sizeof(a) - 1) a[n++] = p[i++];
+            a[n] = 0;
+            while (i < pl && p[i] == ' ') i++;
+            n = 0;
+            while (i < pl && n < (int)sizeof(t) - 1) t[n++] = p[i++];
+            t[n] = 0;
+        }
+        char num[24];
+        if (!mq_sms) { result_event("modem/sms/result", "to", a, 0, "set/sms is off ('modem set mqtt_sms on')"); return; }
+        if (!clean_number(a, num, sizeof(num)) || !t[0]) { result_event("modem/sms/result", "to", a, 0, "need a number and a text"); return; }
+        if (!mq_any && !known_number(num)) { result_event("modem/sms/result", "to", num, 0, "number not in the list ('modem number add' or 'modem set mqtt_any on')"); return; }
+        if (strlen(t) > 160) t[160] = 0;
+        if (push(J_SMS, P_NONE, num, t, 60000)) result_event("modem/sms/result", "to", num, 0, "queue full");
+        return;
+    }
+    if (!strcmp(what, "call")) {
+        char to[40]; int secs = mq_hang_s;
+        to[0] = 0;
+        if (pl > 0 && has_brace(p, pl)) {
+            char sv[12];
+            if (!jget(p, pl, "to", to, sizeof(to)) && !jget(p, pl, "number", to, sizeof(to))) to[0] = 0;
+            if (jget(p, pl, "seconds", sv, sizeof(sv))) { secs = 0; for (const char *q = sv; *q >= '0' && *q <= '9'; q++) secs = secs * 10 + (*q - '0'); if (secs > 3600) secs = 3600; }
+        } else {
+            int n = 0; for (int i = 0; i < pl && n < (int)sizeof(to) - 1; i++) to[n++] = p[i];
+            to[n] = 0;
+        }
+        char num[24];
+        if (!mq_call) { result_event("modem/call/result", "to", to, 0, "set/call is off ('modem set mqtt_call on')"); return; }
+        if (!clean_number(to, num, sizeof(num))) { result_event("modem/call/result", "to", to, 0, "need a phone number"); return; }
+        if (!mq_any && !known_number(num)) { result_event("modem/call/result", "to", num, 0, "number not in the list ('modem number add' or 'modem set mqtt_any on')"); return; }
+        mq_hang_s = secs;
+        call_idx = -1;
+        if (push(J_DIAL, P_MQDIAL, num, 0, 20000)) result_event("modem/call/result", "to", num, 0, "queue full");
+        return;
+    }
+    if (!strcmp(what, "at")) {
+        char c[120]; c[0] = 0;
+        if (pl > 0 && has_brace(p, pl)) jget(p, pl, "cmd", c, sizeof(c)); else { int n = 0; for (int i = 0; i < pl && n < (int)sizeof(c) - 1; i++) c[n++] = p[i]; c[n] = 0; }
+        for (int i = 0; c[i]; ) { if (c[i] == '\r' || c[i] == '\n') c[i] = 0; else i++; }
+        if (!mq_at) { result_event("modem/at", "command", c, 0, "set/at is off ('modem set mqtt_at on')"); return; }
+        if ((c[0] | 32) != 'a' || (c[1] | 32) != 't') { result_event("modem/at", "command", c, 0, "a command starts with AT"); return; }
+        if (push(J_AT, P_MQAT, "AT", c, 12000)) result_event("modem/at", "command", c, 0, "queue full");
+        return;
+    }
+}
+
 /* ---------------- what the modem says ---------------- */
 
 static void sms_in(const char *from, const char *text);
@@ -401,11 +667,19 @@ static void job_end(int ok)
     if (cur.type == J_SMS) {
         if (ok) sent_ok++; else sent_fail++;
         if (!ok) kprintf("\n[MODEM] SMS to %s NOT sent: %s\n", cur.a, lasterr[0] ? lasterr : "no answer");
+        result_event("modem/sms/result", "to", cur.a, ok, ok ? 0 : (lasterr[0] ? lasterr : "no answer"));
         return;
     }
     if (cur.type == J_DIAL) {
-        if (ok) { hang_at = timer_us() + 25000000; calls++; }
-        else call_next = timer_us() + 3000000;
+        if (ok) {
+            u64 hs = cur.purpose == P_MQDIAL ? (u64)mq_hang_s * 1000000ULL : 25000000ULL;   /* 0 = until set/hangup */
+            hang_at = hs ? timer_us() + hs : 0;
+            calls++;
+            call_set(2, 0, cur.a, 0);
+        } else {
+            call_next = timer_us() + 3000000;
+            call_set(0, 0, cur.a, lasterr[0] ? lasterr : "no answer");
+        }
         return;
     }
     if (!ok) {
@@ -423,6 +697,13 @@ static void job_end(int ok)
             lasterr[0] = 0;
         } else if (cur.purpose == P_GPS) { lasterr[0] = 0;
         } else if (cur.purpose == P_RAW) kprintf("[MODEM] %s\n", lasterr[0] ? lasterr : "no answer");
+        else if (cur.purpose == P_MQAT) {
+            char b[500]; struct jb j = { b, 0, sizeof(b) };
+            jb_s(&j, "{"); jb_kv(&j, "command", atcmd, 1); jb_s(&j, ",\"ok\":false"); jb_kv(&j, "error", lasterr[0] ? lasterr : "no answer", 0);
+            jb_kv(&j, "answer", atbuf, 0); jb_s(&j, "}");
+            mev_push("modem/at", b, 0);
+        } else if (cur.purpose == P_ANS) { lasterr[0] = 0; result_event("modem/call/result", "action", "answer", 0, "no call to answer");
+        } else if (cur.purpose == P_HUP) lasterr[0] = 0;
         return;
     }
     misses = 0;
@@ -487,11 +768,24 @@ static void job_end(int ok)
         }
         break;
     case P_READ:
-        if (rd_from[0] && rn > 1) sms_in(rd_from, rbuf[1]);
+        if (rd_from[0] && rn > 1) {
+            static char all[440]; int an = 0;                 /* the whole body: lines 1.. joined with a newline */
+            for (int i = 1; i < rn; i++) { if (i > 1 && an < 438) all[an++] = '\n'; for (const char *q = rbuf[i]; *q && an < 438; q++) all[an++] = *q; }
+            all[an] = 0;
+            sms_event(rd_from, all, known_number(rd_from));
+            sms_in(rd_from, rbuf[1]);
+        }
         break;
     case P_RAW:
         kprintf("OK\n");
         break;
+    case P_MQAT: {
+        char b[500]; struct jb j = { b, 0, sizeof(b) };
+        jb_s(&j, "{"); jb_kv(&j, "command", atcmd, 1); jb_s(&j, ",\"ok\":true"); jb_kv(&j, "answer", atbuf, 0); jb_s(&j, "}");
+        mev_push("modem/at", b, 0);
+        break; }
+    case P_ANS: call_set(3, -1, 0, "answered"); break;
+    case P_HUP: call_set(0, -1, 0, "hangup"); break;
     }
 }
 
@@ -509,10 +803,33 @@ static void line(const char *l)
         }
         return;
     }
+    if (!strcmp(l, "RING")) {                             /* 0.164 an incoming call: the number follows in +CLIP */
+        ring_last = timer_us();
+        if (cs != 1) { cs = 1; cs_in = 1; cs_num[0] = 0; cs_known = 0; cs_since = ring_last; ring_pub_at = ring_last + 1500000; }
+    } else if (!strncmp(l, "+CLIP:", 6)) {                /* +CLIP: "+421900123456",145,"",0,"",0 */
+        char nb[24]; int n = 0; const char *q = strchr(l, '"');
+        if (q) for (q++; *q && *q != '"' && n < 23; q++) nb[n++] = *q;
+        nb[n] = 0;
+        ring_last = timer_us();
+        if (cs != 1) { cs = 1; cs_in = 1; cs_since = ring_last; cs_num[0] = 0; }
+        if (nb[0] && strcmp(nb, cs_num)) { scopy(cs_num, nb, sizeof(cs_num)); cs_known = known_number(nb); ring_pub_at = 0; call_event(0);
+                                           kprintf("\n[MODEM] incoming call from %s%s\n", nb, cs_known ? "" : " (not in the list)"); }
+    } else if (!strncmp(l, "VOICE CALL: BEGIN", 17)) { if (cs != 3) call_set(3, -1, 0, "connected");
+    } else if (!strncmp(l, "VOICE CALL: END", 15) || !strncmp(l, "MISSED_CALL", 11)) {
+        if (cs) call_set(0, -1, 0, !strncmp(l, "MISSED", 6) ? "missed" : "ended");
+    } else if ((!strcmp(l, "NO CARRIER") || !strcmp(l, "BUSY") || !strcmp(l, "NO ANSWER")) && cs && !(busy && cur.type == J_DIAL)) {
+        call_set(0, -1, 0, !strcmp(l, "NO CARRIER") ? (cs == 1 ? "missed" : "ended") : l);
+        return;
+    }
     if (!strcmp(l, "RING") || !strncmp(l, "+CLIP:", 6) || !strcmp(l, "Call Ready") || !strcmp(l, "SMS Ready")
         || (!strncmp(l, "+CPIN: READY", 12) && !busy)) return;
     if (!busy) return;
     if (cur.purpose == P_RAW && strcmp(l, "OK")) kprintf("%s\n", l);
+    if (cur.purpose == P_MQAT && strcmp(l, "OK") && strcmp(l, "ERROR")) {       /* collected for modem/at */
+        if (atn && atn < (int)sizeof(atbuf) - 1) atbuf[atn++] = '\n';
+        for (const char *q = l; *q && atn < (int)sizeof(atbuf) - 1; q++) atbuf[atn++] = *q;
+        atbuf[atn] = 0;
+    }
     if (!strcmp(l, "OK")) {
         if (cur.type == J_SMS && phase == 1) return;
         if (cur.type == J_READ) {                         /* read -> delete it from the SIM */
@@ -590,6 +907,9 @@ static void start_job(void)
     } else if (cur.type == J_DIAL) {
         tx("ATD"); tx(cur.a); tx(";\r");
         deadline = timer_us() + 20000000;
+    } else if (cur.type == J_AT && cur.text[0]) {         /* a long command (set/at, 'modem at') */
+        if (cur.purpose == P_MQAT) { scopy(atcmd, cur.text, sizeof(atcmd)); atn = 0; atbuf[0] = 0; }
+        tx(cur.text); tx("\r");
     } else {
         tx(cur.a); tx("\r");
     }
@@ -609,7 +929,7 @@ void modem_poll(void)
         if (busy && cur.type == J_SMS && phase == 1 && ll >= 1 && lb[0] == '>') {   /* the text prompt */
             ll = 0;
             char t[164]; int n = 0;
-            for (const char *p = cur.text; *p && n < 160; p++) t[n++] = (*p >= 32 && *p < 127) ? *p : '?';
+            for (const char *p = cur.text; *p && n < 160; p++) t[n++] = ((*p >= 32 && *p < 127) || *p == '\n') ? *p : '?';
             t[n] = 0;
             tx(t);
             uart_modem_putc(0x1A);                        /* Ctrl+Z = send */
@@ -636,8 +956,18 @@ void modem_poll(void)
         if (!gps_state) at(gps_old ? "AT+CGPS=1" : "AT+CGNSSPWR=1", P_GPSPWR, 10000);
         else at(gps_old ? "AT+CGPSINFO" : "AT+CGNSSINFO", P_GPS, 3000);
     }
+    if (cs == 1 && ring_pub_at && t >= ring_pub_at) { ring_pub_at = 0; call_event(0); kprintf("\n[MODEM] incoming call (number hidden)\n"); }
+    if (cs == 1 && t - ring_last > 7000000ULL) call_set(0, -1, 0, "missed");   /* the caller gave up */
+    if (mq_on && ready) {                                  /* 0.164 modem/ status: on a change, every 2 minutes, after a reconnect */
+        static u32 sig; static u64 st_at;
+        u32 ns = (u32)(csq * 31 + reg * 7 + ereg * 3 + (oper[0] ? oper[0] + oper[1] * 256 : 0) + (lasterr[0] ? 1000 : 0) + ((u32)sent_ok + sent_fail + got_in + calls) * 4099);
+        if (st_resend || ns != sig || t >= st_at) {
+            if (st_resend) { st_resend = 0; if (cs) call_event(0); else { cs_num[0] = 0; call_event(0); } }
+            sig = ns; st_at = t + 120000000ULL; status_event();
+        }
+    }
     /* calls in an alarm: one number after the other, 25 s each */
-    if (hang_at && t >= hang_at) { hang_at = 0; at("ATH", P_NONE, 5000); call_next = t + 3000000; }
+    if (hang_at && t >= hang_at) { hang_at = 0; at("ATH", P_HUP, 5000); call_next = t + 3000000; }
     if (call_idx >= 0 && !hang_at && t >= call_next && !busy) {
         if (call_idx >= nn) call_idx = -1;
         else { push(J_DIAL, P_NONE, nums[call_idx++], 0, 20000); call_next = ~0ULL; }
@@ -703,6 +1033,9 @@ static void show(void)
     kprintf("%s\n", nn ? "" : " none ('modem number add +421...')");
     kprintf("  SMS on alarm %s, arm %s, disarm %s; call on alarm %s; SMS commands %s (ARM/HOME/DISARM <code>, STATUS, GPS)\n",
             sms_alarm ? "on" : "off", sms_arm ? "on" : "off", sms_disarm ? "on" : "off", do_call ? "on" : "off", cmds ? "on" : "off");
+    kprintf("  MQTT %s: set/sms %s, set/call %s, set/at %s; numbers %s; call %s%s\n", mq_on ? "on" : "off", mq_sms ? "on" : "off", mq_call ? "on" : "off",
+            mq_at ? "ON" : "off", mq_any ? "ANY number" : "only the list", cs_name(), cs_num[0] ? " " : "");
+    if (cs_num[0]) kprintf("  call with %s\n", cs_num);
     if (on && gps_on) gps_show();
     else kprintf("  GPS of an LTE module: 'gps on'\n");
     if (!on) kprintf("  wiring: modem RX <- pin 8 (GPIO14), modem TX -> pin 10 (GPIO15), GND; the modem's own 3.7-4.2 V / 2 A supply\n");
@@ -775,7 +1108,13 @@ void modem_cmd(int argc, char **argv)
         else if (!strcmp(argv[2], "sms_disarm")) sms_disarm = y;
         else if (!strcmp(argv[2], "call")) do_call = y;
         else if (!strcmp(argv[2], "commands")) cmds = y;
-        else { kprintf("modem set sms_alarm|sms_arm|sms_disarm|call|commands on|off\n"); return; }
+        else if (!strcmp(argv[2], "mqtt")) mq_on = y;
+        else if (!strcmp(argv[2], "mqtt_sms")) mq_sms = y;
+        else if (!strcmp(argv[2], "mqtt_call")) mq_call = y;
+        else if (!strcmp(argv[2], "mqtt_at")) mq_at = y;
+        else if (!strcmp(argv[2], "mqtt_any")) mq_any = y;
+        else { kprintf("modem set sms_alarm|sms_arm|sms_disarm|call|commands|mqtt|mqtt_sms|mqtt_call|mqtt_at|mqtt_any on|off\n"); return; }
+        if (!strncmp(argv[2], "mqtt", 4)) mqtt_rediscover();
         changed = 1;
     } else if (!strcmp(a, "sms") && argc > 3) {
         if (!on) { kprintf("the modem is off ('modem on')\n"); return; }
@@ -790,14 +1129,14 @@ void modem_cmd(int argc, char **argv)
         kprintf("calling %s (hangs up after 25 s; 'modem hangup')\n", argv[2]);
         return;
     } else if (!strcmp(a, "hangup")) {
-        call_idx = -1; hang_at = 0; at("ATH", P_NONE, 5000);
+        call_idx = -1; hang_at = 0; at("ATH", P_HUP, 5000);
         return;
     } else if (!strcmp(a, "at") && argc > 2) {
         if (!on) { kprintf("the modem is off ('modem on')\n"); return; }
         char c[100]; int n = 0;
         for (int i = 2; i < argc && n < 96; i++) { for (const char *s = argv[i]; *s && n < 96; s++) c[n++] = *s; if (i + 1 < argc) c[n++] = ' '; }
         c[n] = 0;
-        at(c, P_RAW, 10000);
+        push(J_AT, P_RAW, "AT", c, 10000);
         u64 end = timer_us() + 11000000;                  /* show the answer here */
         while (timer_us() < end) { modem_poll(); if (!busy && jt == jh) break; if (con_break()) break; }
         return;
@@ -807,6 +1146,7 @@ void modem_cmd(int argc, char **argv)
                 "       modem number add|del <n>    who gets the SMS / calls and may send commands (max %d)\n"
                 "       modem pin <pin>|none        the SIM PIN\n"
                 "       modem set sms_alarm|sms_arm|sms_disarm|call|commands on|off\n"
+                "       modem set mqtt|mqtt_sms|mqtt_call|mqtt_at|mqtt_any on|off   the MQTT topics (mqtt_at and mqtt_any are off by default)\n"
                 "       modem sms <n> <text>        send an SMS (test)\n"
                 "       modem call <n> | hangup     call (test)\n"
                 "       modem at <command>          any AT command, the answer is printed\n"
