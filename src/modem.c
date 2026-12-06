@@ -1049,7 +1049,7 @@ void modem_poll(void)
     }
     if (!busy) start_job();
     if (ready && t >= next_check) {                       /* signal + network every 30 s */
-        next_check = t + 30000000;
+        next_check = t + ((reg == 1 || reg == 5 || ereg == 1 || ereg == 5) ? 30000000 : 4000000);   /* 0.174: not registered yet (right after power-up) -> ask again in 4 s, not 30 */
         at("AT+CSQ", P_CSQ, 2000);
         at("AT+CREG?", P_CREG, 2000);
         if (!no_cereg) at("AT+CEREG?", P_CEREG, 2000);
