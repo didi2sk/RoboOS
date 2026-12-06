@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.168**
+Current version: **0.169**
 
 ## Supported boards
 
@@ -565,6 +565,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.166: modem MQTT: the old `mqtt_any off` line that 0.164 wrote into /MODEM.TXT on every save no longer closes calls after the update (only `mqtt_any on` is read from old files; `mqtt_any_call` / `mqtt_any_sms` decide). If set/call from Node-RED did nothing on 0.165, this was the likely cause - check `modem/call/result` for the reason.
 0.167: modem auto answer per number: `modem number add <n> answer [s]` or `modem number answer <n> <s>|off` - an incoming call from that listed number is answered (ATA) after s seconds of ringing (1-30, default 3); other numbers are not. `modem set answer_max <s>` (default 300, 0 = until the caller hangs up) hangs an auto-answered call up. Saved as `number <n> answer <s>` in /MODEM.TXT; `modem/call` reports reason `auto answered`. Call audio is only on the module's own mic / speaker.
 0.168: web page `/status` (card "What is on" on the home page): every module in one list with ON / OFF / CHECK and a short detail - Ethernet, WiFi, address, HTTP / HTTPS, API token, web logins, MQTT, clock, Alexa lights, PCO, Bluetooth, GSM / LTE modem, GPS, FM radio, DCF77, alarm, door access, doorbell, intercom, keypad / reader, camera, sensors, motion, heat camera, display, voice, power (under-voltage). Refreshes itself every 5 s; read-only, built from the state each module already has.
+0.169: on / off buttons on the `/status` page for WiFi, Bluetooth, GSM / LTE modem, GPS, Alexa lights (Hue), DCF77, doorbell and door intercom (WiFi and modem ask for confirmation). `POST /api/switch {"name":"bt","on":true}` (admin: token or admin user) queues the same shell command (`bt on` ...) and it runs on core 0 while the shell waits at its prompt (printed as `[WEB] bt on`); the page asks for the API token once if it is needed. Alarm and door lock keep their own pages. Not switchable from here: HTTP itself, network cable, radio.
 0.160: `rtc` - look at the DS3231 clock chip: its time next to the system time, the difference, whether the oscillator runs (battery), chip temperature; `rtc set` writes the system time into the chip, `rtc raw` dumps the registers. Test that it keeps the time: set it (NTP or `time set`), power off for a few minutes, boot with no network, `time`.
 0.159: `power` - is the 5 V supply good enough: the board's own under-voltage detector is read (dips below about 4.63 V are counted, a warning is printed), `power watch` follows it live; also in `GET /api/status`.
 0.143: FIX Pi 3B+: straight to a 100 Mbit board (Pi 3B) it said `link up, 1000 Mbit` and set its MAC to 1000 while the wire ran at 100 = nothing got through; 1000 is now taken only when the 1000BASE-T receivers report OK.

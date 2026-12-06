@@ -30,6 +30,16 @@ static void (*reprompt)(void);
 
 void voice_at_prompt(int on, void (*redraw)(void)) { at_prompt = on; reprompt = redraw; }
 
+/* 0.169: a command line from the web (overview.c switch_poll): runs only while the shell waits at its prompt */
+int shell_prompt_run(const char *line, const char *who)
+{
+    if (!at_prompt) return 0;
+    kprintf("\n[%s] %s\n", who, line);
+    shell_execute(line);
+    if (reprompt) reprompt();
+    return 1;
+}
+
 static void load(void)
 {
     struct fat_file f;

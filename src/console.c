@@ -198,6 +198,7 @@ static int raw_trygetc(void)
     thermal_poll();                             /* AMG8833: presence */
     sensors_log_poll();                         /* sensor values -> /LOG/YYYYMMDD.CSV every N minutes */
     voice_poll();                               /* offline voice module: run the command for a heard id */
+    switch_poll();                              /* 0.169: on / off buttons of the /status page */
     int wk = term_key();                        /* 0.152: typed in the web terminal */
     if (wk >= 0) return wk;
     return kbd_getc();
