@@ -20,6 +20,7 @@ typedef struct {
     uint8_t zone_nc;           /* bit n = zone n is normally closed (to GND) */
     uint16_t exit_s, entry_s, siren_s;
     uint8_t doorbell_on;
+    uint8_t tls;               /* HTTPS on port 443, port 80 only redirects */
     char ntp_host[40]; int16_t tz_min; uint8_t dst;   /* zone offset in minutes, EU summer time rule */
 } config_t;
 extern config_t cfg;
@@ -100,7 +101,12 @@ void mqtt_tick(void);
 bool mqtt_up(void);
 void mqtt_event(const char *subtopic, const char *json, bool retain);
 
+/* cert.c */
+struct altcp_tls_config;
+struct altcp_tls_config *cert_server_config(bool renew);
+
 /* web.c */
+bool web_tls_active(void);
 void web_start(void);
 
 /* main.c */
