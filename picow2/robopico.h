@@ -20,6 +20,7 @@ typedef struct {
     uint8_t zone_nc;           /* bit n = zone n is normally closed (to GND) */
     uint16_t exit_s, entry_s, siren_s;
     uint8_t doorbell_on;
+    char ntp_host[40]; int16_t tz_min; uint8_t dst;   /* zone offset in minutes, EU summer time rule */
 } config_t;
 extern config_t cfg;
 
@@ -47,6 +48,15 @@ size_t json_esc(char *dst, size_t max, const char *src);
 uint32_t ms_now(void);
 int safe_cat(char *dst, size_t max, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 bool token_ok(const char *given);
+
+/* clock.c */
+void clock_set(uint32_t unix_sec);
+bool clock_synced(void);
+uint32_t clock_now(void);                 /* unix UTC, 0 = unknown */
+uint32_t clock_local(void);
+const char *clock_text(char *b, size_t max);   /* "YYYY-MM-DD HH:MM:SS" or "" */
+const char *clock_hhmm(char *b, size_t max);
+void clock_poll(void);
 
 /* sensors.c */
 typedef struct { bool bme, aht; float temp, hum, press; bool temp_ok, hum_ok, press_ok; } sens_t;

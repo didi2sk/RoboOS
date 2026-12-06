@@ -42,4 +42,14 @@
 #define MQTT_REQ_MAX_IN_FLIGHT      8
 #define MQTT_CYCLIC_TIMER_INTERVAL  5
 #define LWIP_MQTT                   1
+/* SNTP */
+#define LWIP_SNTP                   1
+#define SNTP_SERVER_DNS             1
+#define SNTP_MAX_SERVERS            1
+#define SNTP_UPDATE_DELAY           3600000
+#ifndef __ASSEMBLER__
+#include <stdint.h>
+void clock_set(uint32_t unix_sec);
+#endif
+#define SNTP_SET_SYSTEM_TIME(sec)   clock_set((uint32_t)(sec))
 #endif

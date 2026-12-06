@@ -47,13 +47,16 @@ const char *alarm_ha_state(void) {
 static void event(const char *type, const char *text) {
     char who[24] = "", js[240], esc[120];
     (void)who;
-    snprintf(last_ev, sizeof last_ev, "%lu s: %s", (unsigned long)(ms_now() / 1000), text);
+    char tb[24]; clock_text(tb, sizeof tb);
+    if (tb[0]) snprintf(last_ev, sizeof last_ev, "%s: %s", tb, text);
+    else snprintf(last_ev, sizeof last_ev, "%lu s: %s", (unsigned long)(ms_now() / 1000), text);
     json_esc(esc, sizeof esc, text);
-    snprintf(js, sizeof js, "{\"event_type\":\"%s\",\"text\":\"%s\",\"state\":\"%s\"}", type, esc, alarm_state_name());
+    snprintf(js, sizeof js, "{\"event_type\":\"%s\",\"text\":\"%s\",\"state\":\"%s\",\"time\":\"%s\"}", type, esc, alarm_state_name(), tb);
     mqtt_event("alarm/event", js, false);
     log_line("[ALARM] %s", text);
     if (cfg.phone[0] && cfg.modem_on && (!strcmp(type, "alarm") || !strcmp(type, "armed") || !strcmp(type, "disarmed"))) {
-        char sms[120]; snprintf(sms, sizeof sms, "%s: %s", cfg.name, text);
+        char hm[8], sms[120]; clock_hhmm(hm, sizeof hm);
+        snprintf(sms, sizeof sms, "%s %s: %s", cfg.name, hm, text);
         modem_sms(cfg.phone, sms);
     }
 }

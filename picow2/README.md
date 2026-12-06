@@ -12,6 +12,7 @@ not a port of the AArch64 kernel.
 - **MQTT + Home Assistant discovery** (sensors, alarm_control_panel with code, zone binary sensors, 2 switches, doorbell event, WiFi signal).
 - **I2C sensors** on GP4 (SDA) / GP5 (SCL): BME280 / BMP280 (0x76, 0x77), AHT20 (0x38).
 - **Alarm**: 4 zones (instant / delay / 24h / interior, NC or NO), exit + entry delay, away / home, siren, armed LED, code with 5-try lockout, doorbell button with chime output.
+- **NTP clock** (lwIP SNTP, hourly): local time on the page, in `/api/status` (`time`, `unix`), in MQTT `state`, alarm events and SMS. Zone `tz` in minutes (default 60) + EU summer time rule (`dst`), server `ntp_host` (default `pool.ntp.org`).
 - **GSM / LTE modem** (SIM800L, SIMCom A7670E ...) on UART1 GP8 (TX) / GP9 (RX): SMS in / out, calls, signal + operator.
   SMS commands from the configured phone: `ARM <code>`, `HOME <code>`, `DISARM <code>`, `STATUS`; alarm and doorbell events go out as SMS.
 
@@ -48,6 +49,7 @@ set modem on
 save
 reboot
 ```
+Time: `set ntp_host pool.ntp.org`, `set tz 60`, `set dst on` (defaults). Note: adding settings changes the saved layout, so a board that was already saved with an older build falls back to defaults once - re-enter the settings.
 `show`, `status`, `help`, `arm <code>`, `disarm <code>`, `ring`, `sms <number> <text>`, `call <number>`, `defaults`. The default alarm code is `1234` - change it (`set code ...`).
 Settings live in the last flash sector and can also be sent as JSON to `POST /api/config` (`{"ssid":"..","psk":"..","save":..}`, reboot afterwards).
 
@@ -68,4 +70,4 @@ In: `set/alarm` (`DISARM 1234`, `ARM_AWAY 1234`, `ARM_HOME 1234`, `TRIGGER`), `s
 ## Safety notes
 - Zone inputs are 3.3 V logic with pull-ups; do not connect 5 V or mains. Siren / chime / outputs are 3.3 V GPIO: use a transistor or relay board for anything bigger.
 - A modem needs its own power supply (a SIM800L peaks at 2 A).
-- Not done yet: NTP / clock, camera, keypad / RFID readers, TLS, OTA update. Ideas for later.
+- Not done yet: camera, keypad / RFID readers, TLS, OTA update. Ideas for later.
