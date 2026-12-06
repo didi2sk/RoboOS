@@ -488,6 +488,7 @@ static char addr_s[16];
 const char *ip_address_str(void) { return ip4addr_ntoa_r(netif_ip4_addr(&nif), addr_s, sizeof(addr_s)); }
 
 int https_on(void) { return https_pcb != 0; }
+int http_is_on(void) { return http_pcb != 0; }          /* 0.168 the /status page */
 static char page_user[24];
 static int page_role;
 
@@ -551,6 +552,7 @@ static int build_home(char *dst, int max)
     #undef VA
     #undef VN
     B("</div><h2>Pages</h2><div class=\"cards\">");
+    card("/status", "What is on", "every module at a glance: network, radios, alarm, sensors, power");
     card("/alarm", "Alarm", "state, arm / disarm, zones, keypad and cards, settings");
     card("/lock", "Door access", "open the door, users with codes and cards, who came and when");
     card("/pins", "Pins", "the 40-pin header: what every pin does, who uses it, switch outputs");
@@ -1033,6 +1035,10 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
     } else if (!strcmp(path, "/door")) {                 /* 0.148: the door intercom page */
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                      door_page, (u32)strlen(door_page));
+        return 3;
+    } else if (!strcmp(path, "/status")) {               /* 0.168: what is switched on */
+        int n = status_page(c->req, HTTP_REQ);
+        stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", c->req, (u32)n);
         return 3;
     } else if (!strcmp(path, "/camera")) {
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",

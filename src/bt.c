@@ -22,6 +22,7 @@
 
 static volatile int bt_up, bt_live;        /* live = core 1 owns the UART */
 static int bt_flow;
+int bt_is_on(void) { return bt_live; }                  /* 0.168 the /status page */
 static char bt_name[32], bt_err[64];
 static u8 bt_addr[6];
 

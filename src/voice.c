@@ -19,6 +19,7 @@
 #define MAXMAP 32
 
 static int present, last_id, busy;
+int voice_found(void) { return present; }              /* 0.168 the /status page */
 static u32 n_heard;
 static u64 next_poll, pend_at;
 static int pend_id = -1;
