@@ -211,7 +211,14 @@ void uart_modem_putc(u8 c)
     mmio_write(MU_IO, c);
 }
 
-int uart_modem_getc(void) { return (mmio_read(MU_LSR) & 1) ? (int)(mmio_read(MU_IO) & 0xFF) : -1; }
+static volatile unsigned mu_overruns;
+unsigned uart_modem_overruns(void) { return mu_overruns; }
+int uart_modem_getc(void)
+{
+    u32 l = mmio_read(MU_LSR);
+    if (l & 2) mu_overruns++;                /* receiver overrun (cleared by this read): bytes were lost */
+    return (l & 1) ? (int)(mmio_read(MU_IO) & 0xFF) : -1;
+}
 int uart_modem_owned(void) { return modem_owns; }
 
 void uart_putc(char c)

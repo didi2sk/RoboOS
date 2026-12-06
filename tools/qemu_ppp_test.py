@@ -103,7 +103,7 @@ def modem_line(l):
     global in_text
     log.append(l)
     if l in ("AT", "ATE0", "AT+CMEE=2", "AT+CMGF=1", 'AT+CSCS="GSM"', "AT+CNMI=2,1,0,0,0", "AT+CLIP=1", "AT+COPS=3,0",
-             "AT+CMGD=1,4", "ATH", "AT&W", "AT+CGNSSPWR=1") or l.startswith("AT+CGDCONT"):
+             "AT+CMGD=1,4", "ATH", "AT&W", "AT+CGNSSPWR=1") or l.startswith("AT+CGDCONT") or l.startswith("AT+IPR="):
         mreply("\r\nOK\r\n")
     elif l == "ATI": mreply("\r\nA7670E-FASE\r\n\r\nOK\r\n")
     elif l == "AT+CPIN?": mreply("\r\n+CPIN: READY\r\n\r\nOK\r\n")
@@ -218,6 +218,13 @@ check(state["ppp_dials"] > d0 and state["ipcp_ok"], "data call dialed again afte
 send("net lte off", 1)
 pump(10)
 check(not ppp, "net lte off: data mode left")
+ipr = [l for l in log if l.startswith("AT+IPR=")]
+check("AT+IPR=115200" in ipr and ipr[-1] == "AT+IPR=9600", "speed raised for the data call and back to 9600 afterwards: %s" % ipr[-4:])
+iprd = [i for i, l in enumerate(log) if l == "AT+IPR=115200"]
+atd = [i for i, l in enumerate(log) if l == "ATD*99#"]
+check(bool(iprd) and bool(atd) and iprd[0] < atd[0], "AT+IPR=115200 came before ATD*99#")
+send("modem", 1.5)
+check(b"data speed 115200 baud" in console, "`modem` shows the data speed")
 send("net lte", 1.5)
 check(b"LTE data (PPP over the modem): off" in console, "status says off")
 send("net lte auto", 1)
