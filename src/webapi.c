@@ -833,6 +833,30 @@ logged_in:;
         head(200); put(dj);
         return olen;
     }
+    if (!strcmp(path, "/api/switch")) {                   /* 0.169: on / off buttons of /status (admin; core 0 runs the command) */
+        if (!post) return fail(405, "use POST {\"name\":\"bt\",\"on\":true}");
+        char key[16], sv[32], nm[16] = "";
+        long n = 0; int on = -1;
+        jp = body; jend = body + blen; jerr = 0;
+        if (!eat('{')) return fail(400, "expected {\"name\":\"bt\",\"on\":true}");
+        if (peek() != '}') do {
+            if (value(&n, key, sizeof(key)) != J_STR) return fail(400, jerr ? jerr : "expected a key");
+            if (!eat(':')) return fail(400, "expected ':'");
+            int k = value(&n, sv, sizeof(sv));
+            if (k == J_NONE) return fail(400, jerr);
+            if (!strcmp(key, "name") && k == J_STR) scopy(nm, sv, sizeof(nm));
+            else if (!strcmp(key, "on") && (k == J_TRUE || k == J_FALSE)) on = k == J_TRUE;
+            else return fail(400, "keys: name (wifi bt modem gps hue dcf doorbell intercom), on true|false");
+        } while (eat(','));
+        if (!eat('}')) return fail(400, "expected ',' or '}'");
+        if (on < 0 || !nm[0]) return fail(400, "give name and on");
+        int r = switch_request(nm, on);
+        if (r == -1) return fail(404, "unknown module (wifi bt modem gps hue dcf doorbell intercom)");
+        if (r == -2) return fail(409, "another switch is still waiting - try again in a moment");
+        head(202);
+        put("{\"ok\":true,\"message\":\"queued - it runs when the board is at its shell prompt\"}\n");
+        return olen;
+    }
     if (!strcmp(path, "/api/term")) {                     /* 0.152: web terminal (admin only - it is the board's shell) */
         if (role < 2) return fail(403, "the terminal needs an admin (token or admin user)");
         if (post) {

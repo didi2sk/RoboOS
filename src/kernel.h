@@ -473,6 +473,9 @@ void voice_boot(void);
 void voice_poll(void);               /* core 0, con_trygetc: reads the last command id */
 void voice_cmd(int argc, char **argv);
 void voice_at_prompt(int on, void (*redraw)(void));
+int  shell_prompt_run(const char *line, const char *who);   /* 0.169: 1 = ran (only at the shell prompt) */
+int  switch_request(const char *name, int on);               /* 0.169 core 1: 0 queued, -1 unknown, -2 busy */
+void switch_poll(void);                                      /* core 0, con_trygetc */
 /* dcf.c - DCF77 time signal receiver on a GPIO pin */
 void dcf_boot(void);                 /* core 0 at boot: /DCF.TXT */
 void dcf_poll(void);                 /* core 1 (io_poll_all): samples the pin */

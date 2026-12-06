@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.168**
+Aktuálna verzia: **0.169**
 
 ## Podporované dosky
 
@@ -561,6 +561,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.166: modem MQTT: starý riadok `mqtt_any off`, ktorý 0.164 zapisovala do /MODEM.TXT pri každom uložení, po aktualizácii už nezablokuje hovory (zo starých súborov sa číta len `mqtt_any on`; rozhodujú `mqtt_any_call` / `mqtt_any_sms`). Ak `set/call` z Node-RED na 0.165 nič nerobil, bola to pravdepodobne príčina - dôvod je v `modem/call/result`.
 0.167: modem automatické zdvihnutie po jednotlivých číslach: `modem number add <n> answer [s]` alebo `modem number answer <n> <s>|off` - prichádzajúci hovor z daného čísla zo zoznamu sa zdvihne (ATA) po s sekundách zvonenia (1-30, predvolene 3); ostatné čísla nie. `modem set answer_max <s>` (predvolene 300, 0 = kým volajúci nezloží) zdvihnutý hovor zloží. Uloží sa ako `number <n> answer <s>` v /MODEM.TXT; `modem/call` hlási dôvod `auto answered`. Zvuk hovoru je len na vlastnom mikrofóne / reproduktore modulu.
 0.168: webová stránka `/status` (karta "Čo je zapnuté" na úvodnej stránke): všetky moduly v jednom zozname so stavom ZAP / VYP / SKONTROLUJ a krátkym detailom - Ethernet, WiFi, adresa, HTTP / HTTPS, API token, web prihlásenia, MQTT, hodiny, Alexa svetlá, PCO, Bluetooth, GSM / LTE modem, GPS, FM rádio, DCF77, alarm, dverný prístup, zvonček, intercom, klávesnica / čítačka, kamera, senzory, pohyb, termokamera, displej, hlas, napájanie (podpätie). Sama sa obnovuje každých 5 s; len na čítanie, skladá sa zo stavov, ktoré už moduly majú.
+0.169: tlačidlá zapnúť / vypnúť na stránke `/status` pre WiFi, Bluetooth, GSM / LTE modem, GPS, Alexa svetlá (Hue), DCF77, zvonček a dverný intercom (WiFi a modem sa pýtajú na potvrdenie). `POST /api/switch {"name":"bt","on":true}` (admin: token alebo admin používateľ) zaradí ten istý príkaz shellu (`bt on` ...) a vykoná sa na jadre 0, keď shell čaká na prompte (vypíše sa `[WEB] bt on`); stránka si raz vypýta API token, ak je treba. Alarm a dverný zámok majú vlastné stránky. Odtiaľto sa nedá vypnúť: samotné HTTP, sieťový kábel, rádio.
 0.160: `rtc` - pohľad na hodinový čip DS3231: jeho čas vedľa systémového, rozdiel, či beží oscilátor (batéria), teplota čipu; `rtc set` zapíše systémový čas do čipu, `rtc raw` vypíše registre. Test, že drží čas: nastav ho (NTP alebo `time set`), vypni na pár minút, spusti bez siete, `time`.
 0.159: `power` - stačí 5 V napájanie: číta sa vlastný detektor podpätia dosky (poklesy pod približne 4,63 V sa počítajú a vypíše sa varovanie), `power watch` to sleduje naživo; aj v `GET /api/status`.
 0.143: OPRAVA Pi 3B+: priamo s doskou na 100 Mbit (Pi 3B) hlásil `link up, 1000 Mbit` a nastavil MAC na 1000, hoci kábel bežal na 100 = nič neprešlo; 1000 sa teraz berie, len keď prijímače 1000BASE-T hlásia OK.
