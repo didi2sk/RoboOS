@@ -10,13 +10,16 @@
 #include <Preferences.h>
 #include <PubSubClient.h>
 #include "esp_camera.h"
+#include "esp_sleep.h"
+#include "driver/rtc_io.h"
+#include "driver/gpio.h"
 
-#define VERSION "0.1"
+#define VERSION "0.2"
 #define PIN_BUTTON 13      // to GND, internal pull-up
 #define PIN_FLASH 4        // the white LED of the board
 #define PIN_STATUS 33      // red LED, active low
 
-struct Cfg { String ssid, psk, name, token, mqttHost, mqttUser, mqttPass; int mqttPort; bool flash; };
+struct Cfg { String ssid, psk, name, token, mqttHost, mqttUser, mqttPass; int mqttPort; bool flash, sleepMode; int shots, gapMs; };
 static Cfg cfg;
 static Preferences prefs;
 static WiFiClient net;
@@ -26,6 +29,8 @@ static String base, nodeId;
 static bool wantPhoto, wantRing, camOk, discoverySent;
 static uint32_t ringHold, btnChg, nextMqtt, rings;
 static bool btnWas = true;
+static uint32_t deadline;                      // battery mode: sleep anyway after this time
+RTC_DATA_ATTR static uint8_t rtcBssid[6]; RTC_DATA_ATTR static int rtcChan; RTC_DATA_ATTR static bool rtcValid;   // kept in deep sleep: joins WiFi faster
 
 static void loadCfg() {
   prefs.begin("robocam", true);
@@ -34,6 +39,8 @@ static void loadCfg() {
   cfg.mqttHost = prefs.getString("mhost", ""); cfg.mqttPort = prefs.getInt("mport", 1883);
   cfg.mqttUser = prefs.getString("muser", ""); cfg.mqttPass = prefs.getString("mpass", "");
   cfg.flash = prefs.getBool("flash", false);
+  cfg.sleepMode = prefs.getBool("sleep", true);            // battery mode is the default
+  cfg.shots = constrain(prefs.getInt("shots", 1), 1, 5); cfg.gapMs = constrain(prefs.getInt("gap", 1000), 200, 10000);
   prefs.end();
   nodeId = cfg.name; nodeId.replace("-", "_"); nodeId.replace(" ", "_");
   base = "roboos/" + cfg.name;
@@ -95,14 +102,14 @@ static void ring() {           // photo FIRST (so a notification triggered by th
 
 static void discovery() {
   String dev = "\"dev\":{\"ids\":[\"robocam_" + nodeId + "\"],\"name\":\"" + cfg.name + "\",\"mf\":\"RoboPico\",\"mdl\":\"ESP32-CAM\",\"sw\":\"" VERSION "\"}";
-  String av = "\"avty_t\":\"" + base + "/status\"";
+  String av = cfg.sleepMode ? String("\"ic\":\"mdi:doorbell\"") : "\"avty_t\":\"" + base + "/status\"";   // a sleeping board has no availability
   struct { const char *comp, *key, *body; } items[4];
   String cam = "{\"name\":\"Camera\",\"uniq_id\":\"" + nodeId + "_camera\",\"topic\":\"" + base + "/camera\"," + av + "," + dev + "}";
   String evt = "{\"name\":\"Doorbell\",\"uniq_id\":\"" + nodeId + "_doorbell\",\"stat_t\":\"" + base + "/doorbell\",\"dev_cla\":\"doorbell\",\"event_types\":[\"ring\"]," + av + "," + dev + "}";
   String b1 = "{\"name\":\"Take photo\",\"uniq_id\":\"" + nodeId + "_photo\",\"cmd_t\":\"" + base + "/set/camera\",\"payload_press\":\"photo\"," + av + "," + dev + "}";
   String b2 = "{\"name\":\"Ring (test)\",\"uniq_id\":\"" + nodeId + "_ring\",\"cmd_t\":\"" + base + "/set/doorbell\",\"payload_press\":\"ring\"," + av + "," + dev + "}";
   items[0] = {"camera", "camera", cam.c_str()}; items[1] = {"event", "doorbell", evt.c_str()};
-  items[2] = {"button", "photo", b1.c_str()}; items[3] = {"button", "ring", b2.c_str()};
+  items[2] = {"button", "photo", cfg.sleepMode ? "" : b1.c_str()}; items[3] = {"button", "ring", cfg.sleepMode ? "" : b2.c_str()};   // empty = removes them (cannot work while asleep)
   for (auto &it : items) {
     String t = String("homeassistant/") + it.comp + "/" + nodeId + "/" + it.key + "/config";
     mqtt.publish(t.c_str(), it.body, true);
@@ -129,10 +136,7 @@ static void mqttTick() {
       ? mqtt.connect(nodeId.c_str(), cfg.mqttUser.c_str(), cfg.mqttPass.c_str(), st.c_str(), 0, true, "offline")
       : mqtt.connect(nodeId.c_str(), nullptr, nullptr, st.c_str(), 0, true, "offline");
   if (!ok) { Serial.printf("mqtt connect failed (%d)\n", mqtt.state()); return; }
-  mqtt.publish(st.c_str(), "online", true);
-  String sub = base + "/set/#";
-  mqtt.subscribe(sub.c_str());
-  discovery();
+  if (!cfg.sleepMode) { mqtt.publish(st.c_str(), "online", true); String sub = base + "/set/#"; mqtt.subscribe(sub.c_str()); discovery(); }
   Serial.println("mqtt connected");
 }
 
@@ -194,7 +198,10 @@ static void portal() {
     s += field("name", "Name (MQTT topic roboos/<name>)", cfg.name) + field("ssid", "WiFi name", cfg.ssid) + field("psk", "WiFi password", cfg.psk, true) +
          field("token", "API token (min 8 characters)", cfg.token, true) + field("mhost", "MQTT broker (empty = off)", cfg.mqttHost) +
          field("mport", "MQTT port", String(cfg.mqttPort)) + field("muser", "MQTT user", cfg.mqttUser) + field("mpass", "MQTT password", cfg.mqttPass, true) +
-         "<p><label><input type=checkbox name=flash value=1 " + (cfg.flash ? "checked" : "") + "> use the white flash LED for photos</label></p><button>Save and restart</button></form>";
+         "<p><label><input type=checkbox name=flash value=1 " + (cfg.flash ? "checked" : "") + "> use the white flash LED for photos</label></p>" +
+         "<p><label><input type=checkbox name=sleep value=1 " + (cfg.sleepMode ? "checked" : "") + "> battery mode: deep sleep, the button wakes it (no web, no remote commands)</label></p>" +
+         field("shots", "Photos per press (1-5)", String(cfg.shots)) + field("gap", "Pause between photos (ms)", String(cfg.gapMs)) +
+         "<button>Save and restart</button></form>";
     p.send(200, "text/html", s);
   });
   p.on("/save", HTTP_POST, [&]() {
@@ -203,7 +210,9 @@ static void portal() {
     put("name", "name", true); put("ssid", "ssid", false); put("psk", "psk", true); put("token", "token", true);
     put("mhost", "mhost", false); put("muser", "muser", false); put("mpass", "mpass", true);
     if (p.hasArg("mport")) prefs.putInt("mport", p.arg("mport").toInt());
-    prefs.putBool("flash", p.hasArg("flash"));
+    prefs.putBool("flash", p.hasArg("flash")); prefs.putBool("sleep", p.hasArg("sleep"));
+    if (p.hasArg("shots")) prefs.putInt("shots", p.arg("shots").toInt());
+    if (p.hasArg("gap")) prefs.putInt("gap", p.arg("gap").toInt());
     prefs.end();
     p.send(200, "text/html", "<meta charset=utf-8><p>Saved, restarting...</p>");
     delay(800); ESP.restart();
@@ -214,14 +223,63 @@ static void portal() {
   ESP.restart();
 }
 
+// ---- battery mode ----
+static void goSleep() {
+  if (mqtt.connected()) { mqtt.loop(); mqtt.disconnect(); }
+  delay(150);
+  esp_camera_deinit();
+  pinMode(32, OUTPUT); digitalWrite(32, HIGH);            // camera power-down pin high, held through deep sleep
+  gpio_hold_en(GPIO_NUM_32);
+  digitalWrite(PIN_FLASH, LOW); gpio_hold_en((gpio_num_t)PIN_FLASH);
+  gpio_deep_sleep_hold_en();
+  uint32_t t = millis();
+  while (digitalRead(PIN_BUTTON) == LOW && millis() - t < 10000) delay(20);   // still pressed: it would wake us again at once
+  rtc_gpio_pullup_en((gpio_num_t)PIN_BUTTON); rtc_gpio_pulldown_dis((gpio_num_t)PIN_BUTTON);
+  esp_sleep_enable_ext0_wakeup((gpio_num_t)PIN_BUTTON, 0);
+  WiFi.mode(WIFI_OFF);
+  Serial.println("sleeping");
+  Serial.flush();
+  esp_deep_sleep_start();
+}
+
+static void runOnce(bool cold) {
+  deadline = millis() + 40000;
+  camOk = initCamera();
+  WiFi.mode(WIFI_STA); WiFi.setHostname(cfg.name.c_str());
+  if (rtcValid) WiFi.begin(cfg.ssid.c_str(), cfg.psk.c_str(), rtcChan, rtcBssid, true);   // the AP is known: no scan
+  else WiFi.begin(cfg.ssid.c_str(), cfg.psk.c_str());
+  uint32_t t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(50);
+  if (WiFi.status() != WL_CONNECTED && rtcValid) {          // maybe the router changed channel: scan once
+    rtcValid = false; WiFi.disconnect(); WiFi.begin(cfg.ssid.c_str(), cfg.psk.c_str());
+    t0 = millis(); while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(50);
+  }
+  if (WiFi.status() != WL_CONNECTED) { Serial.println("no WiFi"); goSleep(); }
+  rtcChan = WiFi.channel(); memcpy(rtcBssid, WiFi.BSSID(), 6); rtcValid = true;
+  for (int i = 0; i < 20 && !mqtt.connected() && millis() < deadline; i++) { mqttTick(); nextMqtt = 0; if (!mqtt.connected()) delay(250); }
+  if (cold && mqtt.connected()) discovery();
+  // photo 1 -> event (so a notification already has a picture), then the extra photos
+  if (mqtt.connected() || cfg.mqttHost.length() == 0) {
+    rings++; takePhoto();
+    String tt = base + "/doorbell"; mqtt.publish(tt.c_str(), "{\"event_type\":\"ring\"}");
+    for (int i = 1; i < cfg.shots && millis() < deadline; i++) { delay(cfg.gapMs); takePhoto(); }
+  } else Serial.println("no MQTT");
+  goSleep();
+}
+
 void setup() {
   Serial.begin(115200);
   pinMode(PIN_BUTTON, INPUT_PULLUP); pinMode(PIN_FLASH, OUTPUT); digitalWrite(PIN_FLASH, LOW);
   pinMode(PIN_STATUS, OUTPUT); digitalWrite(PIN_STATUS, HIGH);
+  gpio_deep_sleep_hold_dis(); gpio_hold_dis(GPIO_NUM_32); gpio_hold_dis((gpio_num_t)PIN_FLASH);
+  rtc_gpio_deinit((gpio_num_t)PIN_BUTTON);
+  bool cold = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_UNDEFINED;     // power on / reset button (not the button wake)
+  pinMode(PIN_BUTTON, INPUT_PULLUP);
   loadCfg();
   Serial.printf("\nRoboCam " VERSION " (%s)\n", cfg.name.c_str());
   delay(300);
-  if (cfg.ssid.length() == 0 || digitalRead(PIN_BUTTON) == LOW) portal();
+  if (cfg.ssid.length() == 0 || (cold && digitalRead(PIN_BUTTON) == LOW)) portal();
+  if (cfg.sleepMode) runOnce(cold);                      // never returns: ends in deep sleep
   camOk = initCamera();
   WiFi.mode(WIFI_STA); WiFi.setHostname(cfg.name.c_str()); WiFi.setSleep(false);
   WiFi.begin(cfg.ssid.c_str(), cfg.psk.c_str());
