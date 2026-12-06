@@ -34,13 +34,15 @@ log = []
 
 def mreply(s): b.sendall(s.encode())
 LTE = os.environ.get("LTE", "1") != "0"
+stuck = bool(os.environ.get("STUCK"))     # 0.175: the modem is still in PPP data mode: ignores everything until "+++"
+raw = b""
 gps_asks = 0
 
 def modem_line(l):
     global in_text
     log.append(l)
     if l == "AT" or l in ("ATE0", "AT+CMEE=2", "AT+CMGF=1", 'AT+CSCS="GSM"', "AT+CNMI=2,1,0,0,0", "AT+CLIP=1",
-                         "AT+COPS=3,0", "AT+CMGD=1,4", "ATH", "AT&W"):
+                         "AT+COPS=3,0", "AT+CMGD=1,4", "ATH", "AT&W", "AT+IPR=9600", "AT+IPREX=9600"):
         mreply("\r\nOK\r\n")
     elif l == "ATI": mreply("\r\nSIM800 R14.18\r\n\r\nOK\r\n")
     elif l == "AT+CPIN?": mreply("\r\n+CPIN: READY\r\n\r\nOK\r\n")
@@ -71,7 +73,7 @@ def modem_line(l):
         mreply("\r\nERROR\r\n")
 
 def pump(sec):
-    global console, mbuf, in_text
+    global console, mbuf, in_text, stuck, raw
     end = time.time() + sec
     while time.time() < end:
         try:
@@ -81,6 +83,10 @@ def pump(sec):
         try:
             d = b.recv(65536)
         except socket.timeout: d = b""
+        if stuck and d:
+            raw += d
+            if b"+++" in raw: stuck = False; raw = b""; log.append("ESC"); mreply("\r\nOK\r\n")
+            continue
         for ch in d:
             c = bytes([ch])
             if in_text is not None:
@@ -103,6 +109,13 @@ pump(6)
 cmd("alarm off"); cmd("modem off"); cmd("alarm on")
 cmd("modem number add +421900111222")
 cmd("modem on", 6)
+if os.environ.get("STUCK"):
+    pump(25)
+    cmd("modem", 2)
+    ok = "ESC" in log and b"SIM800" in console
+    print(("ok:   " if ok else "FAIL: ") + "modem stuck in data mode: left with +++ at start-up and found (%s)" % ("ESC" in log))
+    if not ok: print(console.decode(errors="replace")[-900:], log[-15:])
+    q.kill(); sys.exit(0 if ok else 1)
 cmd("modem", 2)
 cmd("alarm arm 1234", 3)
 stored[1] = ("+421900111222", "DISARM 1234")

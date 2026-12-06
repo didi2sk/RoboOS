@@ -100,6 +100,7 @@ static void GU(void) { __atomic_clear(&gk, __ATOMIC_RELEASE); }
  * is the same wire - and the netdev side dials again when the queue is empty. */
 static char apn[40] = "internet", apn_user[24], apn_pass[24];
 static u32 dbaud = 115200;                              /* 0.172: the UART speed while a data call is up (command mode stays at 9600) */
+static int probe_esc;                                   /* 0.175: 1/2 = leaving a data mode the modem may still be in (a reboot during a call), then go on probing */
 static int dfast;                                       /* the UART and the modem are at dbaud now */
 static volatile int dm, dwant, dend;
 static u64 dm_at, dm_hold;
@@ -238,7 +239,7 @@ static int save(void)
 static void start(void)
 {
     jlock(); jh = jt = 0; junlock();
-    busy = 0; ready = 0; probes = 0; misses = 0; baud = 9600; creg = ereg = -1; no_cereg = 0;
+    busy = 0; ready = 0; probes = 0; misses = 0; probe_esc = 0; baud = 9600; creg = ereg = -1; no_cereg = 0;
     gps_state = 0; gps_old = 0; gps_bad = 0; next_gps = 0;
     model[0] = oper[0] = lasterr[0] = 0; csq = 99; reg = -1; sim = 0;
     rxh = rxt = 0;
@@ -251,7 +252,7 @@ static void stop(void)
     if (!uart_modem_owned()) return;
     uart_modem_close();
     ready = 0;
-    dm = 0; dend = 0; dwant = 0; dfast = 0;
+    dm = 0; dend = 0; dwant = 0; dfast = 0; probe_esc = 0;
 }
 
 void modem_boot(void)
@@ -753,10 +754,14 @@ static void job_end(int ok)
     }
     if (!ok) {
         if (cur.purpose == P_PROBE) {                     /* nobody at 9600: try 115200 once */
-            if (++probes == 3) { baud = 115200; uart_modem_baud(115200); }
-            if (probes == 6 && dbaud != 115200 && dbaud != 9600) { baud = dbaud; uart_modem_baud(dbaud); }   /* left at the data speed */
-            if (probes == (dbaud != 115200 && dbaud != 9600 ? 9 : 6)) { baud = 9600; uart_modem_baud(9600); probes = 0;
-                               scopy(lasterr, "the modem does not answer (wires? power?)", sizeof(lasterr)); }
+            ++probes;
+            if (probes == 3 || probes == 6 || (probes == 9 && dbaud != 115200 && dbaud != 9600)) {
+                /* 0.175: maybe the modem is still in PPP data mode (the board rebooted during a data call): it ignores AT
+                 * commands there. Leave it with guard time + "+++" + ATH at this speed, then probe on (next speed). */
+                probe_esc = probes == 3 ? 1 : probes == 6 ? 2 : 3;
+                dm = 3; dm_step = 0; dm_at = timer_us() + 1100000;
+                return;
+            }
             at("AT", P_PROBE, 600);
         } else if (cur.purpose == P_DBAUD) {
             kprintf("\n[MODEM] speed switch to %u baud failed - the data call stays at 9600\n", (unsigned)dbaud);
@@ -1013,6 +1018,14 @@ static void data_poll(void)
     rxt = rxh; ll = 0;
     tx("ATH\r"); dm = 0; dm_hold = t + 3000000ULL;
     busy = 0;
+    if (probe_esc) {                                      /* start-up escape: carry on with the probes */
+        int e = probe_esc; probe_esc = 0;
+        if (e == 1) { baud = 115200; uart_modem_baud(115200); }
+        else if (e == 2 && dbaud != 115200 && dbaud != 9600) { baud = dbaud; uart_modem_baud(dbaud); }
+        else { baud = 9600; uart_modem_baud(9600); probes = 0; scopy(lasterr, "the modem does not answer (wires? power?)", sizeof(lasterr)); }
+        at("AT", P_PROBE, 600);
+        return;
+    }
     if (dfast) at("AT+IPR=9600", P_DBACK, 3000);       /* back to the slow, safe speed for the AT dialogue */
     else at("AT", P_NONE, 1000);
 }
