@@ -555,6 +555,11 @@ int  users_locked(const char *from);     /* wrong passwords / tokens: 5 = locked
 void users_failed(const char *from);
 void users_ok(const char *from);
 int  https_on(void);
+int  http_is_on(void);
+int  bt_is_on(void);
+int  voice_found(void);
+int  dcf_is_on(void);
+int  status_page(char *dst, int max);       /* 0.168 /status: what is switched on */
 const char *os_version(void);
 
 /* update.c: files / kernels over the network (POST /api/update, /api/file) */

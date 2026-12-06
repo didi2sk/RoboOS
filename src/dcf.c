@@ -22,6 +22,7 @@
 
 static int pin = -1, pon = -1, pull = 2, invert = -1;   /* invert -1 = auto */
 static volatile int on = 1;                             /* 0.75: dcf off keeps the pin, dcf on resumes */
+int dcf_is_on(void) { return pin >= 0 && on; }          /* 0.168 the /status page */
 static volatile int pol = -1;                           /* the pulse level once known */
 static int stable = -1, raw_prev = -1;
 static u64 pend_at, edge_at;
