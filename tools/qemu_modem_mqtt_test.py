@@ -87,15 +87,21 @@ pub("set/at", "AT+GMR")                                                      # o
 cmd("modem set mqtt_at on", 2)
 pub("set/at", "AT+GMR")
 pub("set/at", "ATD123")                                                      # allowed (user enabled) - just to see it run
-pub("set/call", '{"to":"+421999000111"}')                                    # refused (list only)
-cmd("modem set mqtt_any on", 2)
-pub("set/call", '{"to":"+421999000111","seconds":0}')
+pub("set/call", '{"to":"+421999000111","seconds":0}')                        # calls go to any number by default
+cmd("modem set mqtt_any_call off", 2)
+pub("set/call", '{"to":"+421999000222"}')                                    # refused (list only)
+cmd("modem set mqtt_any_call on", 2)
 pub("set/hangup", "x")
 mreply('\r\nRING\r\n\r\n+CLIP: "+421900111222",145,"",0,"",0\r\n'); pump(2)
 mreply('\r\nRING\r\n\r\n+CLIP: "+421900111222",145,"",0,"",0\r\n'); pump(1)
 pub("set/answer", "x")
 mreply("\r\nNO CARRIER\r\n"); pump(2)
 mreply('\r\nRING\r\n'); pump(4)                                                # hidden number
+mreply("\r\nNO CARRIER\r\n"); pump(2)
+cmd("modem set mqtt_in_any off", 2)
+mark = len(open("/tmp/mm_sub.log").read()) if False else 0
+mreply('\r\nRING\r\n\r\n+CLIP: "+421666555444",145,"",0,"",0\r\n'); pump(2)       # stranger: not reported, cannot be answered
+pub("set/answer", "x")
 mreply("\r\nNO CARRIER\r\n"); pump(2)
 mreply('\r\n+CMTI: "SM",5\r\n'); pump(4)
 cmd("modem", 2)
@@ -122,7 +128,9 @@ checks = [
     ("set/at off by default", any((not r["ok"]) and "mqtt_at" in r.get("error", "") for r in js("modem/at"))),
     ("set/at answer (2 lines)", any(r["ok"] and r["answer"] == "Version line\nsecond line" for r in js("modem/at"))),
     ("set/call any number with seconds 0", "+421999000111" in calls),
+    ("any_call off -> refused", "+421999000222" not in calls and any((not r["ok"]) and "mqtt_any_call" in r.get("error", "") for r in js("modem/call/result"))),
     ("incoming call: ringing + number + known", any(c["state"] == "ringing" and c["number"] == "+421900111222" and c["known"] and c["direction"] == "in" for c in calls_json)),
+    ("in_any off: stranger not reported, answer refused", not any(c["number"] == "+421666555444" for c in calls_json) and any((not r["ok"]) and "mqtt_in_any" in r.get("error", "") for r in js("modem/call/result")) and log.count("ATA") == 1),
     ("set/answer -> ATA -> active", "ATA" in log and any(c["state"] == "active" and c.get("reason") == "answered" for c in calls_json)),
     ("NO CARRIER -> idle", any(c["state"] == "idle" and c.get("reason") == "ended" for c in calls_json)),
     ("hidden number ring -> ringing, no number, then missed", any(c["state"] == "ringing" and c["number"] == "" for c in calls_json) and any(c.get("reason") == "missed" for c in calls_json)),
