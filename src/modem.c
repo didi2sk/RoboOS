@@ -171,7 +171,7 @@ static void load(void)
         else if (!strcmp(l, "mqtt_sms")) mq_sms = yes;
         else if (!strcmp(l, "mqtt_call")) mq_call = yes;
         else if (!strcmp(l, "mqtt_at")) mq_at = yes;
-        else if (!strcmp(l, "mqtt_any")) mq_any_sms = mq_any_call = yes;
+        else if (!strcmp(l, "mqtt_any")) { if (yes) mq_any_sms = mq_any_call = 1; }   /* 0.166: 0.164 saved "off" for everyone - that must not close calls */
         else if (!strcmp(l, "mqtt_any_sms")) mq_any_sms = yes;
         else if (!strcmp(l, "mqtt_any_call")) mq_any_call = yes;
         else if (!strcmp(l, "mqtt_in_any")) mq_in_any = yes;
