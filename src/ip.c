@@ -135,6 +135,30 @@ void ip_prepare(void)
     cfg_loaded = 1;
 }
 
+/* 0.170: the address, "gateway" and DNS servers come from IPCP; mask 0.0.0.0 = every destination is on-link and
+ * netdev.c answers all ARP requests (see lte_send) */
+static int was_lte;
+static void lte_address(void)
+{
+    unsigned char a[16];
+    ip4_addr_t ip, peer, mask;
+    if (!ppp_addr(a)) return;
+    if (use_dhcp) dhcp_stop(&nif);
+    IP4_ADDR(&ip, a[0], a[1], a[2], a[3]);
+    IP4_ADDR(&peer, a[4], a[5], a[6], a[7]);
+    ip4_addr_set_zero(&mask);
+    netif_set_addr(&nif, &ip, &mask, &peer);
+    for (int i = 0; i < 2; i++) {
+        const unsigned char *d = a + 8 + 4 * i;
+        if (d[0] | d[1] | d[2] | d[3]) {
+            ip_addr_t dd; ip4_addr_t d4;
+            IP4_ADDR(&d4, d[0], d[1], d[2], d[3]);
+            ip_addr_copy_from_ip4(dd, d4);
+            dns_setserver((u8_t)i, &dd);
+        }
+    }
+}
+
 static void start(void)
 {
     ip4_addr_t a, m, g, d;
@@ -267,7 +291,16 @@ void ip_poll(int notify)
         memcpy(nif.hwaddr, mac, 6);
         netif_set_link_down(&nif);
         etharp_cleanup_netif(&nif);
-        if (use_dhcp) { dhcp_release_and_stop(&nif); dhcp_start(&nif); }
+        if (link_lte()) lte_address();                   /* 0.170: PPP gives the address, no DHCP over the cell link */
+        else {
+            if (was_lte) {
+                ip4_addr_t z; ip4_addr_set_zero(&z);
+                netif_set_addr(&nif, &z, &z, &z);
+                if (!use_dhcp) netif_set_addr(&nif, &cfg_a, &cfg_m, &cfg_g);
+            }
+            if (use_dhcp) { dhcp_release_and_stop(&nif); dhcp_start(&nif); }
+        }
+        was_lte = link_lte();
         if (notify) { con_color(COL_CYAN); kprintf("\n[NET] now on %s\n", link_name()); con_color(COL_DEFAULT); }
     }
     int up = link_up();
@@ -357,12 +390,13 @@ static void ip_cmd_l(int argc, char **argv)
     }
     const ip_addr_t *dns = dns_getserver(0);
     kprintf("host:    %s\n", net_name());
-    if (link_wifi()) kprintf("link:    WiFi %s, %s\n", wifi_ssid(), netif_is_link_up(&nif) ? "up" : "not connected");
+    if (link_lte()) kprintf("link:    LTE (PPP over the modem), up\n");
+    else if (link_wifi()) kprintf("link:    WiFi %s, %s\n", wifi_ssid(), netif_is_link_up(&nif) ? "up" : "not connected");
     else kprintf("link:    Ethernet, %s\n", netif_is_link_up(&nif) ? "up" : "down (cable?)");
     kprintf("address: ");
     if (ip4_addr_isany_val(*netif_ip4_addr(&nif))) kprintf(use_dhcp ? "none yet (waiting for DHCP)" : "none");
     else { put_ip(netif_ip4_addr(&nif)); kprintf(" / "); put_ip(netif_ip4_netmask(&nif)); }
-    kprintf("  (%s)\n", use_dhcp ? "DHCP" : "static, /IP.TXT");
+    kprintf("  (%s)\n", link_lte() ? "PPP" : use_dhcp ? "DHCP" : "static, /IP.TXT");
     kprintf("gateway: "); put_ip(netif_ip4_gw(&nif));
     kprintf("\ndns:     "); put_ip(ip_2_ip4(dns)); con_putc('\n');
     kprintf("frames:  in %u (ARP %u, IPv4 %u, other %u; VLAN-tagged %u), out %u (errors %u)\n",

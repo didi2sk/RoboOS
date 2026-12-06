@@ -272,6 +272,27 @@ void link_set_ip_wifi(int on);
 void link_set_off(int off);
 int  link_is_off(void);
 int  link_ip_wifi(void);
+/* 0.170 data over LTE (PPP through the modem) as a third link */
+int  link_lte(void);                                    /* 1 = the LTE data link carries the traffic now */
+void link_set_lte(int mode);                            /* 0 off, 1 auto (only when cable and WiFi are gone), 2 always */
+int  link_lte_mode(void);
+void link_lte_status(void);
+void modem_data_want(int w);
+int  modem_data_state(void);
+int  modem_data_pending(void);
+void modem_data_close(void);
+int  modem_data_ready(void);
+const char *modem_apn_user(void);
+const char *modem_apn_pass(void);
+void ppp_open(const char *user, const char *pass);
+void ppp_close(void);
+int  ppp_state(void);
+int  ppp_up(void);
+int  ppp_take_failed(void);
+int  ppp_addr(unsigned char out[16]);
+int  ppp_send(const unsigned char *ip, int len);
+int  ppp_recv(unsigned char *ip, int max);
+void ppp_stats(unsigned int s[3]);
 
 /* i2c.c - BSC1 on GPIO2 (SDA) / GPIO3 (SCL), 100 kHz; 0 = ok, -1 no answer, -2 timeout */
 void i2c_init(void);

@@ -367,23 +367,34 @@ static void net_test(u32 secs)
 
 static void save_link(void)                              /* /LINK.TXT: "ip wifi|auto" + optional "off" */
 {
-    char t[24];
+    char t[48];
     const char *a = link_ip_wifi() ? "ip wifi\r\n" : "ip auto\r\n";
     int n = 0;
     while (*a) t[n++] = *a++;
+    if (link_lte_mode()) { const char *l = link_lte_mode() == 2 ? "lte on\r\n" : "lte auto\r\n"; while (*l) t[n++] = *l++; }
     if (link_is_off()) { t[n++] = 'o'; t[n++] = 'f'; t[n++] = 'f'; t[n++] = '\r'; t[n++] = '\n'; }
     if (!fat_mounted() || fat_write_file("/LINK.TXT", t, (u32)n)) kprintf("(not saved: no SD card or write error)\n");
 }
 
 static void cmd_net(int argc, char **argv)
 {
-    static const char *usage = "net [off | on | who | send <name|all> <text> | name [new] | ip wifi|auto | speed 100|1000 | loop on|off | test [s]]";
+    static const char *usage = "net [off | on | lte off|auto|on | who | send <name|all> <text> | name [new] | ip wifi|auto | speed 100|1000 | loop on|off | test [s]]";
     if (argc > 1 && (!strcmp(argv[1], "off") || !strcmp(argv[1], "on"))) {   /* 0.161: all network traffic off / on */
         int off = argv[1][1] == 'f';
         io_lock(); link_set_off(off); io_unlock();
         save_link();
         kprintf("Network: %s - %s\n", off ? "OFF" : "on", off ? "nothing is sent or received (web, MQTT, time, alarm keypads); also after a reboot; 'net on' brings it back"
                                                               : "the link comes up again, DHCP asks for an address");
+        return;
+    }
+    if (argc > 1 && !strcmp(argv[1], "lte")) {            /* 0.170: data over the LTE modem (PPP) */
+        if (argc > 2) {
+            int m = !strcmp(argv[2], "auto") ? 1 : !strcmp(argv[2], "on") ? 2 : !strcmp(argv[2], "off") ? 0 : -1;
+            if (m < 0) { need("net lte [off | auto | on]"); return; }
+            io_lock(); link_set_lte(m); io_unlock();
+            save_link();
+        }
+        link_lte_status();
         return;
     }
     if (argc > 1 && !strcmp(argv[1], "ip")) {             /* 0.140: TCP/IP on WiFi, the cable only for RoboOS messages */
