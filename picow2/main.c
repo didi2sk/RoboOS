@@ -43,13 +43,13 @@ static void shell_line(char *l) {
     if (!strcmp(l, "help")) {
         puts("show | status | set <key> <value> | save | reboot | defaults\n"
              "keys: name ssid psk token mqtt_host mqtt_port mqtt_user mqtt_pass phone code modem(on|off) modem_baud\n"
-             "      ntp_host tz(minutes, 60 = CET) dst(on|off)\n"
+             "      tls(on|off) - HTTPS, `tls new` = new certificate (reboot)\n      ntp_host tz(minutes, 60 = CET) dst(on|off)\n"
              "      exit_s entry_s siren_s doorbell(on|off) zone1..zone4 (instant|delay|24h|interior|off [no])\n"
              "arm <code> | home <code> | disarm <code> | ring | sms <number> <text> | call <number> | hangup");
     } else if (!strcmp(l, "show")) config_dump(out_line);
     else if (!strcmp(l, "status")) {
         { char tb[24]; printf("time %s\n", clock_synced() ? clock_text(tb, sizeof tb) : "not set (no NTP yet)"); }
-        printf("wifi %s %s rssi %d | mqtt %s | alarm %s | modem %s\n", wifi_up() ? "up" : "down", ip_text(), wifi_rssi(), mqtt_up() ? "up" : "down",
+        printf("web %s | wifi %s %s rssi %d | mqtt %s | alarm %s | modem %s\n", web_tls_active() ? "HTTPS" : "HTTP", wifi_up() ? "up" : "down", ip_text(), wifi_rssi(), mqtt_up() ? "up" : "down",
                alarm_state_name(), cfg.modem_on ? (modem_ready() ? "ready" : "starting") : "off");
         const sens_t *s = sensors_get();
         if (s->temp_ok) printf("temp %.2f C", (double)s->temp);
@@ -63,6 +63,7 @@ static void shell_line(char *l) {
         puts(config_set(arg, v) ? "ok (use `save`, then `reboot` for WiFi/MQTT/modem changes)" : "bad key or value");
     } else if (!strcmp(l, "save")) puts(config_save() ? "saved" : "flash write failed");
     else if (!strcmp(l, "defaults")) { config_defaults(); puts("defaults loaded (not saved yet)"); }
+    else if (!strcmp(l, "tls") && arg && !strcmp(arg, "new")) { puts(cert_server_config(true) ? "new certificate saved - reboot" : "failed"); }
     else if (!strcmp(l, "reboot")) reboot_later(200);
     else if (!strcmp(l, "arm") || !strcmp(l, "home") || !strcmp(l, "disarm")) { char m[64]; alarm_cmd(l, arg ? arg : "", "serial", m, sizeof m); puts(m); }
     else if (!strcmp(l, "ring")) doorbell_ring();

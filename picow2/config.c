@@ -33,7 +33,7 @@ void config_defaults(void) {
     cfg.zone_nc = 0x0F;
     cfg.exit_s = 30; cfg.entry_s = 20; cfg.siren_s = 60;
     cfg.doorbell_on = 1;
-    strcpy(cfg.ntp_host, "pool.ntp.org"); cfg.tz_min = 60; cfg.dst = 1;
+    strcpy(cfg.ntp_host, "pool.ntp.org"); cfg.tz_min = 60; cfg.dst = 1; cfg.tls = 1;
 }
 
 static uint32_t sum(const void *p, size_t n) {
@@ -86,6 +86,7 @@ bool config_set(const char *k, const char *v) {
     if (!strcmp(k, "entry_s")) { cfg.entry_s = (uint16_t)atoi(v); return true; }
     if (!strcmp(k, "siren_s")) { cfg.siren_s = (uint16_t)atoi(v); return true; }
     if (!strcmp(k, "doorbell")) { cfg.doorbell_on = (!strcmp(v, "on") || !strcmp(v, "1")); return true; }
+    if (!strcmp(k, "tls")) { cfg.tls = (!strcmp(v, "on") || !strcmp(v, "1")); return true; }
     if (!strcmp(k, "ntp_host")) return cp(cfg.ntp_host, sizeof cfg.ntp_host, v);
     if (!strcmp(k, "tz")) { int m = atoi(v); if (m < -720 || m > 840) return false; cfg.tz_min = (int16_t)m; return true; }
     if (!strcmp(k, "dst")) { cfg.dst = (!strcmp(v, "on") || !strcmp(v, "1")); return true; }
@@ -114,6 +115,7 @@ void config_dump(void (*out)(const char *)) {
     snprintf(l, sizeof l, "mqtt      %s:%u user %s", cfg.mqtt_host[0] ? cfg.mqtt_host : "(off)", cfg.mqtt_port, cfg.mqtt_user); out(l);
     snprintf(l, sizeof l, "phone     %s   modem %s %lu baud", cfg.phone, cfg.modem_on ? "on" : "off", (unsigned long)cfg.modem_baud); out(l);
     snprintf(l, sizeof l, "alarm     exit %u s, entry %u s, siren %u s, doorbell %s", cfg.exit_s, cfg.entry_s, cfg.siren_s, cfg.doorbell_on ? "on" : "off"); out(l);
+    snprintf(l, sizeof l, "https     %s (port 443; `tls new` makes a new certificate)", cfg.tls ? "on" : "off"); out(l);
     snprintf(l, sizeof l, "time      ntp %s, zone %+d min, EU summer time %s", cfg.ntp_host[0] ? cfg.ntp_host : "(off)", cfg.tz_min, cfg.dst ? "on" : "off"); out(l);
     static const char *tn[] = { "off", "instant", "delay", "24h", "interior" };
     for (int z = 0; z < NZONES; z++) {

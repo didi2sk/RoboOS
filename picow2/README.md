@@ -8,6 +8,7 @@ not a port of the AArch64 kernel.
 
 ## Features
 - **WiFi** station with reconnect, hostname = device name.
+- **HTTPS** (mbedTLS, TLS 1.2 ECDHE-ECDSA P-256 + AES-GCM) on port 443 with a self-signed certificate made on the board at first start (hardware RNG, kept in flash); port 80 only redirects to https. The browser warns about the certificate once (accept it; Chrome: type `thisisunsafe`). `set tls off` = plain HTTP on port 80, `tls new` = a new certificate.
 - **Web page** `/` (status tiles, zones, arm / disarm / panic / output buttons) and **JSON API** `/api/*` (Bearer token, >= 8 characters, otherwise the API stays closed).
 - **MQTT + Home Assistant discovery** (sensors, alarm_control_panel with code, zone binary sensors, 2 switches, doorbell event, WiFi signal).
 - **I2C sensors** on GP4 (SDA) / GP5 (SCL): BME280 / BMP280 (0x76, 0x77), AHT20 (0x38).
@@ -67,7 +68,12 @@ Settings live in the last flash sector and can also be sent as JSON to `POST /ap
 Out: `status` (online / offline, retained), `state` (JSON every 30 s), `alarm` (HA state, retained), `alarm/zone/<n>`, `alarm/event`, `out/<n>`, `doorbell`, `modem/sms`, `modem/call`.
 In: `set/alarm` (`DISARM 1234`, `ARM_AWAY 1234`, `ARM_HOME 1234`, `TRIGGER`), `set/out/<n>` (ON / OFF / TOGGLE), `set/sms` (`number text` or JSON `to`/`text`), `set/call`, `set/hangup`, `set/answer`, `set/doorbell`.
 
+## TLS notes
+- The first start with `tls on` generates the key (about a second); a TLS handshake needs a few hundred ms of CPU and about 30 KB of heap, so at most 4 connections are served at once.
+- MQTT is still plain TCP (port 1883); the API token now travels over HTTPS only.
+- The settings struct grew again (`tls`): a board saved with an older build falls back to defaults once.
+
 ## Safety notes
 - Zone inputs are 3.3 V logic with pull-ups; do not connect 5 V or mains. Siren / chime / outputs are 3.3 V GPIO: use a transistor or relay board for anything bigger.
 - A modem needs its own power supply (a SIM800L peaks at 2 A).
-- Not done yet: camera, keypad / RFID readers, TLS, OTA update. Ideas for later.
+- Not done yet: camera, keypad / RFID readers, OTA update. Ideas for later.

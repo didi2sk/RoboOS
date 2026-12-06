@@ -1932,7 +1932,7 @@ qemu-system-aarch64 -M raspi3b -kernel kernel8.img -serial stdio -device usb-kbd
 
 ## RoboPico: the same ideas on the Pico 2 W
 
-`picow2/` holds **RoboPico**, a small universal firmware for the Raspberry Pi Pico 2 W (RP2350, Pico SDK + lwIP, new code, not a port of this kernel): web page + JSON API + GPIO, MQTT + Home Assistant discovery, I2C sensors (BME280 / AHT20), alarm + doorbell, GSM / LTE modem (SMS, calls). NTP clock included. Same topic names (`roboos/<name>/...`) and Bearer-token API as RoboOS. It compiles cleanly, but it is **not tested on a real board yet**. See `picow2/README.md`.
+`picow2/` holds **RoboPico**, a small universal firmware for the Raspberry Pi Pico 2 W (RP2350, Pico SDK + lwIP, new code, not a port of this kernel): web page + JSON API + GPIO, MQTT + Home Assistant discovery, I2C sensors (BME280 / AHT20), alarm + doorbell, GSM / LTE modem (SMS, calls). NTP clock and HTTPS (self-signed) included. Same topic names (`roboos/<name>/...`) and Bearer-token API as RoboOS. It compiles cleanly, but it is **not tested on a real board yet**. See `picow2/README.md`.
 
 ## Ideas for later
 - other keyboard layouts (a font with accented characters too)

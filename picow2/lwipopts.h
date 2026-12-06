@@ -4,7 +4,7 @@
 #define LWIP_SOCKET                 0
 #define MEM_LIBC_MALLOC             0
 #define MEM_ALIGNMENT               4
-#define MEM_SIZE                    16000
+#define MEM_SIZE                    110000
 #define MEMP_NUM_TCP_SEG            32
 #define MEMP_NUM_ARP_QUEUE          10
 #define PBUF_POOL_SIZE              24
@@ -42,6 +42,11 @@
 #define MQTT_REQ_MAX_IN_FLIGHT      8
 #define MQTT_CYCLIC_TIMER_INTERVAL  5
 #define LWIP_MQTT                   1
+/* altcp + TLS (mbedTLS) for the HTTPS server */
+#define LWIP_ALTCP                  1
+#define LWIP_ALTCP_TLS              1
+#define LWIP_ALTCP_TLS_MBEDTLS      1
+#define ALTCP_MBEDTLS_AUTHMODE      MBEDTLS_SSL_VERIFY_NONE
 /* SNTP */
 #define LWIP_SNTP                   1
 #define SNTP_SERVER_DNS             1

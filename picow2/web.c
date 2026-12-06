@@ -6,45 +6,68 @@
 #include "pico/stdlib.h"
 #include "pico/cyw43_arch.h"
 #include "lwip/tcp.h"
+#include "lwip/altcp.h"
+#include "lwip/altcp_tcp.h"
+#include "lwip/altcp_tls.h"
 #include "robopico.h"
 
-#define NCONN 6
+#define NCONN 4
 #define RQ_MAX 1500
 #define RS_MAX 5200
-typedef struct { struct tcp_pcb *pcb; char rq[RQ_MAX]; int n; bool done, used; } conn_t;
+typedef struct {
+    struct altcp_pcb *pcb; char rq[RQ_MAX]; int n; bool done, used, redir;
+    char out[RS_MAX + 220]; int olen, opos, unacked;
+} conn_t;
 static conn_t conns[NCONN];
 static char rs[RS_MAX];
+static bool tls_active;
+bool web_tls_active(void) { return tls_active; }
 
 static void conn_close(conn_t *c) {
     if (!c->used) return;
-    struct tcp_pcb *p = c->pcb; c->used = false; c->pcb = NULL;
+    struct altcp_pcb *p = c->pcb; c->used = false; c->pcb = NULL;
     if (p) {
-        tcp_arg(p, NULL); tcp_recv(p, NULL); tcp_sent(p, NULL); tcp_err(p, NULL); tcp_poll(p, NULL, 0);
-        if (tcp_close(p) != ERR_OK) tcp_abort(p);
+        altcp_arg(p, NULL); altcp_recv(p, NULL); altcp_sent(p, NULL); altcp_err(p, NULL); altcp_poll(p, NULL, 0);
+        if (altcp_close(p) != ERR_OK) altcp_abort(p);
     }
 }
 
-static err_t sent_cb(void *arg, struct tcp_pcb *p, u16_t len) {
+/* pushes as much of the prepared answer as the send buffer takes; closes when everything is acknowledged */
+static void pump(conn_t *c) {
+    if (!c->used || !c->pcb) return;
+    while (c->opos < c->olen) {
+        u16_t room = altcp_sndbuf(c->pcb);
+        int n = c->olen - c->opos;
+        if (n > room) n = room;
+        if (n > 1400) n = 1400;
+        if (n <= 0) break;
+        if (altcp_write(c->pcb, c->out + c->opos, (u16_t)n, TCP_WRITE_FLAG_COPY) != ERR_OK) break;
+        c->opos += n; c->unacked += n;
+    }
+    altcp_output(c->pcb);
+    if (c->opos >= c->olen && c->unacked <= 0) conn_close(c);
+}
+static err_t sent_cb(void *arg, struct altcp_pcb *p, u16_t len) {
     conn_t *c = arg;
-    if (c && c->done && tcp_sndbuf(p) == TCP_SND_BUF) conn_close(c);
+    if (!c) return ERR_OK;
+    c->unacked -= len;
+    if (c->done) pump(c);
     return ERR_OK;
 }
-static err_t poll_cb(void *arg, struct tcp_pcb *p) { conn_t *c = arg; if (c) conn_close(c); return ERR_OK; }   /* idle ~5 s */
+static err_t poll_cb(void *arg, struct altcp_pcb *p) { conn_t *c = arg; if (c) conn_close(c); return ERR_OK; }   /* idle ~5 s */
 static void err_cb(void *arg, err_t e) { conn_t *c = arg; if (c) { c->pcb = NULL; c->used = false; } }
 
-static void send_resp(conn_t *c, int code, const char *ctype, const char *body) {
-    static char hdr[200];
-    const char *txt = code == 200 ? "OK" : code == 202 ? "Accepted" : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized" :
+static void send_resp_x(conn_t *c, int code, const char *ctype, const char *body, const char *extra) {
+    const char *txt = code == 200 ? "OK" : code == 301 ? "Moved Permanently" : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized" :
                       code == 403 ? "Forbidden" : code == 404 ? "Not Found" : code == 409 ? "Conflict" : "Error";
     size_t bl = strlen(body);
-    int hl = snprintf(hdr, sizeof hdr, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %u\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", code, txt, ctype, (unsigned)bl);
-    c->done = true;
-    if (c->pcb && tcp_sndbuf(c->pcb) >= (u16_t)(hl + bl)) {
-        tcp_write(c->pcb, hdr, (u16_t)hl, TCP_WRITE_FLAG_COPY | TCP_WRITE_FLAG_MORE);
-        tcp_write(c->pcb, body, (u16_t)bl, TCP_WRITE_FLAG_COPY);
-        tcp_output(c->pcb);
-    } else conn_close(c);
+    int hl = snprintf(c->out, 220, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %u\r\n%sCache-Control: no-store\r\nConnection: close\r\n\r\n", code, txt, ctype, (unsigned)bl, extra);
+    if (hl <= 0 || hl >= 220 || bl > RS_MAX) { conn_close(c); return; }
+    memcpy(c->out + hl, body, bl);
+    c->olen = hl + (int)bl; c->opos = 0; c->unacked = 0; c->done = true;
+    pump(c);
 }
+static void send_resp(conn_t *c, int code, const char *ctype, const char *body) { send_resp_x(c, code, ctype, body, ""); }
 static void jerr(conn_t *c, int code, const char *msg) {
     char e[100]; json_esc(e, sizeof e, msg);
     snprintf(rs, sizeof rs, "{\"ok\":false,\"error\":\"%s\"}", e);
@@ -185,40 +208,66 @@ static void process(conn_t *c) {
         char *e = strstr(a, "\r\n"); if (e) *e = 0;
         auth = a;
     }
+    if (c->redir) {                                    /* port 80 while HTTPS is on: only a redirect */
+        char host[60] = "";
+        char *h = strcasestr(sp2 + 1, "\r\nHost:");
+        if (h && h < he) { h += 7; while (*h == ' ') h++; size_t n = 0; while (h[n] && h[n] != '\r' && h[n] != ':' && n + 1 < sizeof host) { host[n] = h[n]; n++; } host[n] = 0; }
+        if (!host[0]) snprintf(host, sizeof host, "%s", ip_text());
+        char loc[120]; snprintf(loc, sizeof loc, "Location: https://%s%s\r\n", host, path);
+        send_resp_x(c, 301, "text/plain", "use https", loc);
+        return;
+    }
     handle(c, c->rq, path, auth, body);
 }
 
-static err_t recv_cb(void *arg, struct tcp_pcb *p, struct pbuf *pb, err_t err) {
+static err_t recv_cb(void *arg, struct altcp_pcb *p, struct pbuf *pb, err_t err) {
     conn_t *c = arg;
     if (!pb) { if (c) conn_close(c); return ERR_OK; }
-    if (!c || c->done) { tcp_recved(p, pb->tot_len); pbuf_free(pb); return ERR_OK; }
+    if (!c || c->done) { altcp_recved(p, pb->tot_len); pbuf_free(pb); return ERR_OK; }
     for (struct pbuf *q = pb; q; q = q->next) {
-        if (c->n + q->len >= RQ_MAX) { tcp_recved(p, pb->tot_len); pbuf_free(pb); jerr(c, 400, "request too big"); return ERR_OK; }
+        if (c->n + q->len >= RQ_MAX) { altcp_recved(p, pb->tot_len); pbuf_free(pb); jerr(c, 400, "request too big"); return ERR_OK; }
         memcpy(c->rq + c->n, q->payload, q->len); c->n += q->len;
     }
-    tcp_recved(p, pb->tot_len);
+    altcp_recved(p, pb->tot_len);
     pbuf_free(pb);
     process(c);
     return ERR_OK;
 }
 
-static err_t accept_cb(void *arg, struct tcp_pcb *p, err_t err) {
+static err_t accept_common(struct altcp_pcb *p, err_t err, bool redir) {
     if (err != ERR_OK || !p) return ERR_VAL;
     conn_t *c = NULL;
     for (int i = 0; i < NCONN; i++) if (!conns[i].used) { c = &conns[i]; break; }
-    if (!c) {                                         /* all busy: drop the oldest connection that has not sent a full request */
+    if (!c) {                                         /* all busy: drop the oldest connection that has not been answered yet */
         for (int i = 0; i < NCONN; i++) if (!conns[i].done) { conn_close(&conns[i]); c = &conns[i]; break; }
     }
     if (!c) return ERR_MEM;
-    memset(c, 0, sizeof *c); c->used = true; c->pcb = p;
-    tcp_arg(p, c); tcp_recv(p, recv_cb); tcp_sent(p, sent_cb); tcp_err(p, err_cb); tcp_poll(p, poll_cb, 10);
+    memset(c, 0, sizeof *c); c->used = true; c->pcb = p; c->redir = redir;
+    altcp_arg(p, c); altcp_recv(p, recv_cb); altcp_sent(p, sent_cb); altcp_err(p, err_cb); altcp_poll(p, poll_cb, 10);
     return ERR_OK;
+}
+static err_t accept_app(void *arg, struct altcp_pcb *p, err_t err) { return accept_common(p, err, false); }
+static err_t accept_redir(void *arg, struct altcp_pcb *p, err_t err) { return accept_common(p, err, true); }
+
+static bool listen_on(struct altcp_pcb *l, u16_t port, altcp_accept_fn fn) {
+    if (!l) return false;
+    if (altcp_bind(l, IP_ANY_TYPE, port) != ERR_OK) { altcp_close(l); return false; }
+    l = altcp_listen_with_backlog(l, 4);
+    if (!l) return false;
+    altcp_accept(l, fn);
+    return true;
 }
 
 void web_start(void) {
+    struct altcp_tls_config *tc = NULL;
+    if (cfg.tls) tc = cert_server_config(false);          /* may take a second the first time (key generation) */
     cyw43_arch_lwip_begin();
-    struct tcp_pcb *l = tcp_new_ip_type(IPADDR_TYPE_V4);
-    if (l && tcp_bind(l, IP_ANY_TYPE, 80) == ERR_OK) { l = tcp_listen_with_backlog(l, 4); tcp_accept(l, accept_cb); }
-    else log_line("web: cannot listen on port 80");
+    tls_active = false;
+    if (tc) {
+        struct altcp_pcb *l = altcp_tls_new(tc, IPADDR_TYPE_V4);
+        if (listen_on(l, 443, accept_app)) tls_active = true; else log_line("web: cannot listen on port 443");
+    }
+    if (!listen_on(altcp_tcp_new_ip_type(IPADDR_TYPE_V4), 80, tls_active ? accept_redir : accept_app)) log_line("web: cannot listen on port 80");
     cyw43_arch_lwip_end();
+    log_line("web: %s", tls_active ? "HTTPS on port 443 (port 80 redirects)" : "HTTP on port 80 (no TLS)");
 }
