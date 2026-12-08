@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.176**
+Aktuálna verzia: **0.177**
 
 ## Podporované dosky
 
@@ -562,6 +562,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.167: modem automatické zdvihnutie po jednotlivých číslach: `modem number add <n> answer [s]` alebo `modem number answer <n> <s>|off` - prichádzajúci hovor z daného čísla zo zoznamu sa zdvihne (ATA) po s sekundách zvonenia (1-30, predvolene 3); ostatné čísla nie. `modem set answer_max <s>` (predvolene 300, 0 = kým volajúci nezloží) zdvihnutý hovor zloží. Uloží sa ako `number <n> answer <s>` v /MODEM.TXT; `modem/call` hlási dôvod `auto answered`. Zvuk hovoru je len na vlastnom mikrofóne / reproduktore modulu.
 0.168: webová stránka `/status` (karta "Čo je zapnuté" na úvodnej stránke): všetky moduly v jednom zozname so stavom ZAP / VYP / SKONTROLUJ a krátkym detailom - Ethernet, WiFi, adresa, HTTP / HTTPS, API token, web prihlásenia, MQTT, hodiny, Alexa svetlá, PCO, Bluetooth, GSM / LTE modem, GPS, FM rádio, DCF77, alarm, dverný prístup, zvonček, intercom, klávesnica / čítačka, kamera, senzory, pohyb, termokamera, displej, hlas, napájanie (podpätie). Sama sa obnovuje každých 5 s; len na čítanie, skladá sa zo stavov, ktoré už moduly majú.
 0.176: diagnostika dát cez LTE na skutočnom modeme. `modem` ukazuje, koľko bajtov prišlo od modemu od štartu a posledných 12 (hex + text) - "nothing heard" = napájanie / drôty / RX pin, nezmysly = zlá rýchlosť. Keď sa dátové spojenie zatvorí, doska vypíše `[LTE] data link closed: <prečo> (frames in/out/bad)` (fáza PPP + dôvod) a `net lte` ukáže posledný dôvod. `ATH` po úniku je samostatná úloha (jeho OK sa bralo za odpoveď na `AT+IPR=9600`, čo mohlo skončiť "no answer after the data call - starting again").
+0.177: pri `net lte on` (LTE = predvolená cesta) web stránka / HTTPS / API cez WiFi alebo kábel neodpovedali klientom mimo podsiete dosky, hoci ping šiel: lwIP posiela ICMP echo odpoveď rozhraním, kde prišla požiadavka, ale TCP odpovede idú podľa predvolenej cesty = LTE, kde sa stratili (`net lte auto` nechával LAN ako predvolenú, preto fungoval). Teraz smerovanie podľa zdrojovej adresy (`LWIP_HOOK_IP4_ROUTE_SRC`, `roboos_route_src` v ip.c): odpoveď z adresy LAN ide cez LAN, z adresy LTE cez LTE. Neotestované na hardvéri.
 0.175: modem, ktorý pri štarte neodpovedá, môže byť ešte v dátovom (PPP) režime (doska sa reštartovala alebo aktualizovala počas dátového hovoru - modem potom ignoruje AT príkazy a LED mu stále bliká). Sonda teraz urobí únik (1,1 s ticha, `+++`, 1,1 s, `ATH`) na 9600, na 115200 a na uloženej dátovej rýchlosti, kým to vzdá. Test: `STUCK=1 tools/qemu_modem_test.py kernel8.img sd.img`.
 0.174: modem sa pýta na registráciu do siete každé 4 s (nie 30 s), kým nie je registrovaný, takže po reštarte prvé dátové spojenie / SMS nečaká až 30 s na ďalšiu kontrolu stavu.
 0.173: `wget <url> [-k] [súbor]` - stiahne cez HTTP(S) (max 16 MB), vypíše bajty, čas a KB/s, ak je zadaný súbor, uloží ho; vhodné na meranie rýchlosti LTE / WiFi. `-k` = nekontrolovať certifikát.

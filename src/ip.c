@@ -219,6 +219,18 @@ static void probe_tick(int lan_usable)
 static int lan_ok(void) { return !ip4_addr_isany_val(*netif_ip4_addr(&nif)) && netif_is_link_up(&nif); }
 static int inet_state(void) { return !lan_ok() ? -1 : probe_miss >= 3 ? 0 : probe_seen ? 1 : -1; }
 
+/* source based routing: an answer from the LAN (WiFi / cable) address goes out through the LAN, one from the LTE address through LTE -
+   otherwise a TCP reply to a client outside the LAN subnet followed the default route (LTE) and was lost; ICMP echo replies already
+   leave through the input interface, which is why ping worked while HTTP did not */
+struct netif *roboos_route_src(const ip4_addr_t *src, const ip4_addr_t *dest)
+{
+    (void)dest;
+    if (!src || ip4_addr_isany(src)) return 0;
+    if (lan_ok() && ip4_addr_cmp(src, netif_ip4_addr(&nif))) return &nif;
+    if (lte_is_up && ip4_addr_cmp(src, netif_ip4_addr(&nif_lte))) return &nif_lte;
+    return 0;
+}
+
 /* every ip_poll: bring the LTE interface up / down, pick the default route and the DNS order, hand packets in */
 static void lte_poll(void)
 {
