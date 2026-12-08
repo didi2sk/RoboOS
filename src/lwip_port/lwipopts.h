@@ -9,6 +9,8 @@
 #define LWIP_SOCKET                 0
 #define LWIP_TIMERS                 1
 #define LWIP_SINGLE_NETIF           0
+#define LWIP_HOOK_FILENAME          "lwip_hooks.h"
+#define LWIP_HOOK_IP4_ROUTE_SRC(src, dest) roboos_route_src((src), (dest))
 
 /* memory: everything static, in the kernel BSS */
 #define MEM_ALIGNMENT               8
