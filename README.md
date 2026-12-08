@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.175**
+Current version: **0.176**
 
 ## Supported boards
 
@@ -565,6 +565,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.166: modem MQTT: the old `mqtt_any off` line that 0.164 wrote into /MODEM.TXT on every save no longer closes calls after the update (only `mqtt_any on` is read from old files; `mqtt_any_call` / `mqtt_any_sms` decide). If set/call from Node-RED did nothing on 0.165, this was the likely cause - check `modem/call/result` for the reason.
 0.167: modem auto answer per number: `modem number add <n> answer [s]` or `modem number answer <n> <s>|off` - an incoming call from that listed number is answered (ATA) after s seconds of ringing (1-30, default 3); other numbers are not. `modem set answer_max <s>` (default 300, 0 = until the caller hangs up) hangs an auto-answered call up. Saved as `number <n> answer <s>` in /MODEM.TXT; `modem/call` reports reason `auto answered`. Call audio is only on the module's own mic / speaker.
 0.168: web page `/status` (card "What is on" on the home page): every module in one list with ON / OFF / CHECK and a short detail - Ethernet, WiFi, address, HTTP / HTTPS, API token, web logins, MQTT, clock, Alexa lights, PCO, Bluetooth, GSM / LTE modem, GPS, FM radio, DCF77, alarm, door access, doorbell, intercom, keypad / reader, camera, sensors, motion, heat camera, display, voice, power (under-voltage). Refreshes itself every 5 s; read-only, built from the state each module already has.
+0.176: diagnostics for LTE data on a real modem. `modem` shows how many bytes came from the modem since start and the last 12 (hex + text) - "nothing heard" = power / wires / RX pin, garbage = wrong speed. When the data link closes the board prints `[LTE] data link closed: <why> (frames in/out/bad)` (PPP phase + reason: no answer from the peer, login refused, LCP terminate, echo timeout, modem left data mode, an AT job needs the modem, no longer wanted) and `net lte` shows the last reason. After the escape `ATH` is a job of its own (its OK was taken for the answer to `AT+IPR=9600`, which could end in "no answer after the data call - starting again").
 0.175: a modem that does not answer at start-up may still be in PPP data mode (the board was rebooted or updated during a data call - the modem then ignores AT commands and its LED keeps blinking). The probe now does the escape (1.1 s silence, `+++`, 1.1 s, `ATH`) at 9600, at 115200 and at the saved data speed before it gives up. Test: `STUCK=1 tools/qemu_modem_test.py kernel8.img sd.img` (fake modem stuck until `+++`).
 0.174: the modem asks for its network registration every 4 s (not every 30 s) until it is registered, so after a restart the first data call / SMS no longer waits up to 30 s for the next status check.
 0.173: `wget <url> [-k] [file]` - downloads over HTTP(S) (max 16 MB), prints bytes, time and KB/s, saves to the file if one is given; handy for measuring the LTE / WiFi speed. `-k` = do not check the certificate. QEMU: 300 KB saved, ls shows it.

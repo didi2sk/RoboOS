@@ -1016,8 +1016,9 @@ static void data_poll(void)
     if (t < dm_at) return;
     if (dm_step == 0) { rxt = rxh; tx("+++"); dm_step = 1; dm_at = t + 1100000; return; }
     rxt = rxh; ll = 0;
-    tx("ATH\r"); dm = 0; dm_hold = t + 3000000ULL;
+    dm = 0; dm_hold = t + 3000000ULL;
     busy = 0;
+    at("ATH", P_NONE, 3000);                             /* 0.176: a job of its own, so its OK is not taken for the answer to the next command */
     if (probe_esc) {                                      /* start-up escape: carry on with the probes */
         int e = probe_esc; probe_esc = 0;
         if (e == 1) { baud = 115200; uart_modem_baud(115200); }
@@ -1174,6 +1175,12 @@ static void show(void)
     kprintf("modem: %s\n", b);
     if (on) kprintf("  model %s, SIM %s, %u SMS sent, %u failed, %u received, %u calls\n", model[0] ? model : "?",
                     sim == 1 ? "ready" : sim == 2 ? "wants a PIN" : "?", sent_ok, sent_fail, got_in, calls);
+    { u8 lb2[12]; unsigned n = uart_modem_rx_count(), k = n < 12 ? n : 12;
+      uart_modem_rx_last(lb2);
+      kprintf("  UART now %u baud, %u bytes received from the modem since start%s", (unsigned)(dfast ? dbaud : baud), n, n ? ", last:" : " (nothing heard: power? wires? RX pin?)");
+      for (unsigned i = 12 - k; i < 12 && n; i++) kprintf(" %02x", lb2[i]);
+      if (n) { kprintf("  \""); for (unsigned i = 12 - k; i < 12; i++) kprintf("%c", lb2[i] >= 32 && lb2[i] < 127 ? lb2[i] : '.'); kprintf("\""); }
+      kprintf("\n"); }
     kprintf("  data speed %u baud ('modem speed 9600|115200|230400|460800|921600'), UART overruns %u, ring drops %u\n", (unsigned)dbaud, uart_modem_overruns(), (unsigned)rx_drops);
     kprintf("  data (PPP, 'net lte'): APN '%s'%s%s, %u dials, %u failed, now %s\n", apn, apn_user[0] ? ", user " : "", apn_user, dm_dials, dm_fail,
             dm == 2 ? "connected" : dm == 1 ? "dialing" : dm == 3 ? "leaving data mode" : "not in use");
