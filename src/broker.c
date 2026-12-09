@@ -142,7 +142,7 @@ static void route(int from, const char *t, const u8 *p, int pn, int retain)
     int sent = 0;
     for (int i = 0; i < NC; i++) {
         struct cl *c = &C[i];
-        if (!c->used || !c->connected || i == from || !cl_matches(c, t)) continue;
+        if (!c->used || !c->connected || !cl_matches(c, t)) continue;
         sent++;
         send_pub(c, t, p, pn, 0);                         /* QoS 0: dropped when the client is slow */
     }

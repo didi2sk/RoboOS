@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.181**
+Current version: **0.182**
 
 ## Supported boards
 
@@ -571,6 +571,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.179: built-in MQTT broker (`src/broker.c`) so a few devices (Home Assistant, other boards, phones) need no separate broker: MQTT 3.1.1 on port 1883, QoS 0 and 1 (QoS 1 is acknowledged and delivered as QoS 0; QoS 2 is accepted since 0.180), `+` / `#` wildcards, retained messages (48 slots, 640 bytes each), last will, keep-alive, 8 clients; packets over 2 KB (e.g. camera JPEGs) are skipped. Optional login with its own switch: `broker auth on` needs a user name + password in every CONNECT (`broker user add <name> <password>`, up to 4, after 8 wrong logins a 60 s pause); `broker on|off`, `broker port`, `broker kick`, `broker retained clear`; settings in `/BROKER.TXT`, row with a switch on `/status`. `mqtt broker local` makes the board's own MQTT client talk to the broker inside the kernel (no TCP; Home Assistant discovery, state, `set/...` commands all work with no server in the network). Camera photos still need an external broker. lwIP: 32 TCP pcbs, 6 listeners. QEMU with mosquitto_pub / mosquitto_sub: publish, wildcard, retained set / clear, QoS 1, will, login (none / wrong / right / off), local mode with `set/gpio` and `set/pca`. **Untested on hardware**
 0.180: the built-in broker accepts QoS 2 (PUBREC, PUBREL -> PUBCOMP, delivered as QoS 0) - Node-RED mqtt nodes use it by default and were disconnected before. QEMU: mosquitto_pub -q 2 delivered.
 0.181: `broker debug on|off` prints every packet the built-in broker gets (raw bytes, packet type, subscribe filters, publish topic with the number of subscribers) to the console, for finding why a client (Node-RED) sees nothing.
+0.182: the built-in broker now also delivers a message back to the client that published it when that client is subscribed to the topic (MQTT 3.1.1 requires this). Node-RED uses ONE connection for its `mqtt in` and `mqtt out` nodes, so before this fix inject -> mqtt out -> mqtt in showed nothing (debug: "0 subscriber(s)").
 0.175: a modem that does not answer at start-up may still be in PPP data mode (the board was rebooted or updated during a data call - the modem then ignores AT commands and its LED keeps blinking). The probe now does the escape (1.1 s silence, `+++`, 1.1 s, `ATH`) at 9600, at 115200 and at the saved data speed before it gives up. Test: `STUCK=1 tools/qemu_modem_test.py kernel8.img sd.img` (fake modem stuck until `+++`).
 0.174: the modem asks for its network registration every 4 s (not every 30 s) until it is registered, so after a restart the first data call / SMS no longer waits up to 30 s for the next status check.
 0.173: `wget <url> [-k] [file]` - downloads over HTTP(S) (max 16 MB), prints bytes, time and KB/s, saves to the file if one is given; handy for measuring the LTE / WiFi speed. `-k` = do not check the certificate. QEMU: 300 KB saved, ls shows it.
