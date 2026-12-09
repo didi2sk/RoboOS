@@ -812,7 +812,15 @@ static void job_end(int ok)
         for (int i = 0; i < rn; i++) if (!strncmp(rbuf[i], "+CGNSSINFO:", 11) || !strncmp(rbuf[i], "+CGPSINFO:", 10)) gps_line(strchr(rbuf[i], ':') + 1);
         break;
     case P_ATI:
-        for (int i = 0; i < rn; i++) if (rbuf[i][0] && strcmp(rbuf[i], "ATI")) { scopy(model, rbuf[i], sizeof(model)); break; }
+        for (int i = 0; i < rn; i++) {                      /* 0.183: "Model: A7670E-..." beats "Manufacturer: SIMCOM INCORPORATED" */
+            if (!strncmp(rbuf[i], "Model:", 6)) {
+                const char *q = rbuf[i] + 6;
+                while (*q == ' ') q++;
+                if (*q) { scopy(model, q, sizeof(model)); break; }
+            }
+        }
+        if (!model[0])
+            for (int i = 0; i < rn; i++) if (rbuf[i][0] && strcmp(rbuf[i], "ATI")) { scopy(model, rbuf[i], sizeof(model)); break; }
         break;
     case P_CPIN:
         sim = 0;

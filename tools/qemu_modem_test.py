@@ -44,7 +44,10 @@ def modem_line(l):
     if l == "AT" or l in ("ATE0", "AT+CMEE=2", "AT+CMGF=1", 'AT+CSCS="GSM"', "AT+CNMI=2,1,0,0,0", "AT+CLIP=1",
                          "AT+COPS=3,0", "AT+CMGD=1,4", "ATH", "AT&W", "AT+IPR=9600", "AT+IPREX=9600"):
         mreply("\r\nOK\r\n")
-    elif l == "ATI": mreply("\r\nSIM800 R14.18\r\n\r\nOK\r\n")
+    elif l == "ATI":
+        # 0.183: the A7670E answers "Manufacturer / Model / Revision" - the model must be the "Model:" line
+        mreply("\r\nManufacturer: INCORPORATED\r\nModel: A7670E-FASE\r\nRevision: A011B02A7670M4\r\n\r\nOK\r\n" if LTE
+               else "\r\nSIM800 R14.18\r\n\r\nOK\r\n")
     elif l == "AT+CPIN?": mreply("\r\n+CPIN: READY\r\n\r\nOK\r\n")
     elif l == "AT+CSQ": mreply("\r\n+CSQ: 20,0\r\n\r\nOK\r\n")
     elif l == "AT+CREG?": mreply("\r\n+CREG: 0,2\r\n\r\nOK\r\n" if LTE else "\r\n+CREG: 0,1\r\n\r\nOK\r\n")
@@ -149,6 +152,7 @@ checks = [
     ("CEREG asked", "AT+CEREG?" in log),
 ] + ([
     ("LTE: registered by CEREG", ", LTE, home network" in txt),
+    ("model = the Model: line (0.183)", "model A7670E-FASE" in txt and "model Manufacturer" not in txt),
     ("GPS: position 48.452058, 17.106543", "48.452057" in txt or "48.452058" in txt and "17.106543" in txt),
     ("GPS: altitude / speed / satellites", "altitude 150 m, speed 18.5 km/h, satellites 14" in txt),
     ("GPS: SMS answer with the map link", any("maps.google.com/?q=48.45205" in t for n, t in sms_out)),
