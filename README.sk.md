@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.181**
+Aktuálna verzia: **0.182**
 
 ## Podporované dosky
 
@@ -567,6 +567,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.179: vstavaný MQTT broker (`src/broker.c`), aby pár zariadení (Home Assistant, ďalšie dosky, telefóny) nepotrebovalo samostatný broker: MQTT 3.1.1 na porte 1883, QoS 0 a 1 (QoS 1 sa potvrdí a doručí ako QoS 0; QoS 2 sa prijíma od 0.180), wildcardy `+` / `#`, retained správy (48 miest po 640 B), last will, keep-alive, 8 klientov; pakety nad 2 KB (napr. JPEG z kamery) sa preskočia. Voliteľné prihlásenie s vlastným vypínačom: `broker auth on` vyžaduje meno + heslo v každom CONNECT (`broker user add <meno> <heslo>`, až 4, po 8 zlých prihláseniach 60 s pauza); `broker on|off`, `broker port`, `broker kick`, `broker retained clear`; nastavenia v `/BROKER.TXT`, riadok s vypínačom na `/status`. `mqtt broker local` prepojí vlastného MQTT klienta dosky s brokerom v kerneli (bez TCP; Home Assistant discovery, stav aj príkazy `set/...` fungujú bez servera v sieti). Fotky z kamery zatiaľ potrebujú externý broker. lwIP: 32 TCP pcb, 6 listenerov. QEMU s mosquitto_pub / mosquitto_sub: publish, wildcard, retained (nastavenie aj zmazanie), QoS 1, will, prihlásenie (žiadne / zlé / správne / vypnuté), režim local so `set/gpio` a `set/pca`. **Na hardvéri netestované**
 0.180: vstavaný broker prijíma QoS 2 (PUBREC, PUBREL -> PUBCOMP, doručí sa ako QoS 0) - nody mqtt v Node-RED ho používajú štandardne a broker ich odpájal. QEMU: mosquitto_pub -q 2 doručené.
 0.181: `broker debug on|off` vypisuje do konzoly každý paket vstavaného brokera (surové bajty, typ paketu, filtre odberu, topic publikácie s počtom odberateľov) - na hľadanie, prečo klient (Node-RED) nič nevidí.
+0.182: vstavaný broker teraz doručí správu aj späť klientovi, ktorý ju publikoval, ak odoberá ten istý topic (vyžaduje to MQTT 3.1.1). Node-RED používa JEDNO spojenie pre uzly `mqtt in` aj `mqtt out`, takže inject -> mqtt out -> mqtt in predtým nič nezobrazil (debug: "0 subscriber(s)").
 0.175: modem, ktorý pri štarte neodpovedá, môže byť ešte v dátovom (PPP) režime (doska sa reštartovala alebo aktualizovala počas dátového hovoru - modem potom ignoruje AT príkazy a LED mu stále bliká). Sonda teraz urobí únik (1,1 s ticha, `+++`, 1,1 s, `ATH`) na 9600, na 115200 a na uloženej dátovej rýchlosti, kým to vzdá. Test: `STUCK=1 tools/qemu_modem_test.py kernel8.img sd.img`.
 0.174: modem sa pýta na registráciu do siete každé 4 s (nie 30 s), kým nie je registrovaný, takže po reštarte prvé dátové spojenie / SMS nečaká až 30 s na ďalšiu kontrolu stavu.
 0.173: `wget <url> [-k] [súbor]` - stiahne cez HTTP(S) (max 16 MB), vypíše bajty, čas a KB/s, ak je zadaný súbor, uloží ho; vhodné na meranie rýchlosti LTE / WiFi. `-k` = nekontrolovať certifikát.
