@@ -314,6 +314,14 @@ int  i2c_probe_write(u8 addr);        /* 1-byte write of 0x00: for write-only OL
 int  i2c_write_noack(u8 addr, const void *buf, int n);   /* bit-banged, ACK ignored (displays without ACK) */
 void i2c_cmd(int argc, char **argv);
 
+/* broker.c - built-in MQTT broker (v0.179) */
+void broker_boot(void);
+void broker_poll(int have_ip);                  /* core 1, ip_poll */
+void broker_poll0(void);                        /* core 0, con_trygetc */
+void broker_cmd(int argc, char **argv);
+int  broker_on(void);
+int  broker_info(char *o, int max);
+
 /* pca9685.c - 16 channel PWM / servo board on I2C 0x40 (v0.178) */
 void pca_boot(void);
 void pca_poll(void);                                   /* core 0, con_trygetc */

@@ -2,7 +2,7 @@
 #include "usb.h"
 #include "sd.h"
 
-#define VERSION "0.178"
+#define VERSION "0.179"
 
 const char *os_version(void) { return VERSION; }
 /* found by 'update' / POST /api/update in a kernel8.img: only a RoboOS kernel may replace the running one */
@@ -135,6 +135,7 @@ void kernel_main(void)
     pins_boot();                         /* 0.154: /PINS.TXT - labels + pins set at boot (before the modules: they win) */
     lock_boot();
     pwm_boot();
+    broker_boot();                       /* 0.179: /BROKER.TXT - built-in MQTT broker */
     pca_boot();                          /* 0.178: /PCA.TXT - PCA9685 servo / PWM board */
     hue_boot();                          /* 0.162: /HUE.TXT - Hue lights for Alexa */                          /* 0.155: /PWM.TXT - PWM outputs come back at the level they had */                         /* 0.153: /LOCK.TXT - door access (before the alarm: its readers) */
     alarm_boot();

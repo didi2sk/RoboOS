@@ -37,7 +37,7 @@ static void num(char *o, int max, u32 v) { char d[12]; int k = 0, n = 0; do d[k+
 /* ---- the buttons: core 1 queues one request, core 0 runs the shell command at the prompt ---- */
 static const struct { const char *key, *on, *off; } SW[] = {
     { "wifi", "wifi on", "wifi off" }, { "bt", "bt on", "bt off" }, { "modem", "modem on", "modem off" }, { "gps", "gps on", "gps off" },
-    { "hue", "hue on", "hue off" }, { "dcf", "dcf on", "dcf off" }, { "doorbell", "doorbell on", "doorbell off" }, { "intercom", "intercom on", "intercom off" }, { "pca", "pca on", "pca off" },
+    { "hue", "hue on", "hue off" }, { "dcf", "dcf on", "dcf off" }, { "doorbell", "doorbell on", "doorbell off" }, { "intercom", "intercom on", "intercom off" }, { "pca", "pca on", "pca off" }, { "broker", "broker on", "broker off" },
 };
 static volatile u8 swlk;
 static volatile int sw_idx = -1, sw_on;
@@ -86,6 +86,7 @@ int status_page(char *dst, int max)
       if (now) { char tb[32]; clock_format(tb, now, 0); row("Clock", S_ON, tb, 0); (void)h; }
       else row("Clock", S_WARN, "not set (NTP needs the network)", 0); }
     { int hue = hue_enabled(); rowk("Alexa lights (Hue)", hue ? S_ON : S_OFF, hue ? "pretends to be a Hue bridge" : "'hue on'", "/hue", "hue", 0); }
+    { char pb[100]; broker_info(pb, sizeof(pb)); rowk("MQTT broker (built in)", broker_on() ? S_ON : S_OFF, broker_on() ? pb : "'broker on'", 0, "broker", 0); }
     { char pb[100]; pca_info(pb, sizeof(pb)); rowk("Servo / PWM board (PCA9685)", !pca_enabled() ? S_OFF : pca_present() ? S_ON : S_WARN, pca_enabled() ? pb : "'pca on'", "/pca", "pca", 0); }
     { char pb[200]; int pi = pco_info(pb, sizeof(pb)); row("Monitoring centre (PCO)", pi ? S_ON : S_OFF, pi ? pb : "off", 0); }
 
