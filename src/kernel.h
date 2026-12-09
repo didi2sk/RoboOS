@@ -679,6 +679,7 @@ int  sound_playing(void);
 int  sound_beep(int freq, int ms, int (*idle)(void));        /* waits; 1 = interrupted */
 int  sound_play(const char *music, int (*idle)(void), int *err);   /* 0 ok, 1 stopped, -1 error */
 void sound_volume(int v);                /* 0..100 */
+void sound_volume_save(int v);           /* the same, and keeps it in /SOUND.TXT */
 int  sound_get_volume(void);
 void sound_output(int gpio);             /* 0 = jack, 1 = GPIO18/19 */
 void sound_use(int mode);                /* like sound_output, not saved */

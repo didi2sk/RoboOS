@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.182**
+Aktuálna verzia: **0.183**
 
 ## Podporované dosky
 
@@ -568,6 +568,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.180: vstavaný broker prijíma QoS 2 (PUBREC, PUBREL -> PUBCOMP, doručí sa ako QoS 0) - nody mqtt v Node-RED ho používajú štandardne a broker ich odpájal. QEMU: mosquitto_pub -q 2 doručené.
 0.181: `broker debug on|off` vypisuje do konzoly každý paket vstavaného brokera (surové bajty, typ paketu, filtre odberu, topic publikácie s počtom odberateľov) - na hľadanie, prečo klient (Node-RED) nič nevidí.
 0.182: vstavaný broker teraz doručí správu aj späť klientovi, ktorý ju publikoval, ak odoberá ten istý topic (vyžaduje to MQTT 3.1.1). Node-RED používa JEDNO spojenie pre uzly `mqtt in` aj `mqtt out`, takže inject -> mqtt out -> mqtt in predtým nič nezobrazil (debug: "0 subscriber(s)").
+0.183: `sound volume N` sa ukladá do `/SOUND.TXT` (druhý riadok `volume N`) a platí aj po reštarte; `sound test` pri `sound out i2s` teraz testuje I2S DAC (tón + prúd cez DMA, registre PCM / GPIO / DMA) namiesto jacku; `model` modemu je riadok `Model:` z `ATI` (bolo `Manufacturer: INCORPORATED`); vstavaný broker zabudne retained správy pod `<base>/`, keď sa `<base>/status` zmení na `offline` (last will alebo obyčajný publish), takže vypnutá doska už neukazuje starý stav modemu / GPS. **I2S MAX98357A funguje na Pi 3B+** (majiteľ, tón z `beep`).
 0.175: modem, ktorý pri štarte neodpovedá, môže byť ešte v dátovom (PPP) režime (doska sa reštartovala alebo aktualizovala počas dátového hovoru - modem potom ignoruje AT príkazy a LED mu stále bliká). Sonda teraz urobí únik (1,1 s ticha, `+++`, 1,1 s, `ATH`) na 9600, na 115200 a na uloženej dátovej rýchlosti, kým to vzdá. Test: `STUCK=1 tools/qemu_modem_test.py kernel8.img sd.img`.
 0.174: modem sa pýta na registráciu do siete každé 4 s (nie 30 s), kým nie je registrovaný, takže po reštarte prvé dátové spojenie / SMS nečaká až 30 s na ďalšiu kontrolu stavu.
 0.173: `wget <url> [-k] [súbor]` - stiahne cez HTTP(S) (max 16 MB), vypíše bajty, čas a KB/s, ak je zadaný súbor, uloží ho; vhodné na meranie rýchlosti LTE / WiFi. `-k` = nekontrolovať certifikát.
@@ -1706,6 +1707,11 @@ so zosilňovačom pre reproduktor) a prepni naň príkazom `sound out i2s` (ulo�
 
 - Tóny (`beep`, `play`, `SOUND`, `tone()`) sú potom sínusové a so skutočnou hlasitosťou.
 - Súbory WAV (rovnaké príkazy ako vyššie) hrajú v plnej 16-bitovej kvalite.
+- `sound volume N` (0-100) sa pamätá v `/SOUND.TXT`. `sound test` pri výstupe I2S zahrá na DAC tón a prúd cez DMA.
+- **MAX98357A (overené na Pi 3B+):** piny `VIN, GND, SD, GAIN, DIN, BCLK, LRC`; `SD` (mono mix) a `GAIN` (9 dB) nechaj voľné.
+  Napájaj ho z VLASTNÝCH 5 V (menič alebo USB nabíjačka, GND spoj s GND Pi): reproduktor 4 ohmy berie v špičkách viac než 1 A,
+  čo stiahne 5 V Pi / shieldu (R-78B5.0-2.0 dáva 2 A na všetko) - zvuk potom raz zapraská a stíchne a `power` hlási
+  under-voltage. Samotný kondenzátor 470 uF na VIN-GND nestačí.
 - Vzorky idú do DAC cez DMA, takže zvuk hrá, aj keď RoboOS robí niečo iné. `sound` (pri I2S, alebo po WAV) ukáže,
   koľko kúskov sa prehralo a či DMA niekedy vyprázdnilo („restarts“ - vtedy mal zvuk krátku
   medzeru).

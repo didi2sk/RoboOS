@@ -45,14 +45,43 @@ static u64 stop_at;
 static void read_config(void)
 {
     struct fat_file f;
-    char b[8];
+    char b[48];
     if (cfg_read || !fat_mounted()) return;
     cfg_read = 1;
     if (fat_open("/SOUND.TXT", &f) || f.is_dir) return;
-    int n = fat_read(&f, b, 4);
+    int n = fat_read(&f, b, sizeof(b) - 1);
+    if (n < 0) return;
+    b[n] = 0;
     if (n >= 3 && b[0] == 'i' && b[1] == '2' && b[2] == 's') out_gpio = OUT_I2S;
     else if (n >= 4 && b[0] == 'g' && b[1] == 'p' && b[2] == 'i' && b[3] == 'o') out_gpio = OUT_GPIO;
     else if (n >= 4 && b[0] == 'j') out_gpio = OUT_JACK;
+    /* 0.183: a second line "volume N" keeps the volume over a reboot */
+    for (int i = 0; i + 7 < n; i++) {
+        if (b[i] == 'v' && b[i + 1] == 'o' && b[i + 2] == 'l' && b[i + 3] == 'u' && b[i + 4] == 'm' && b[i + 5] == 'e') {
+            int j = i + 6, v = 0, any = 0;
+            while (b[j] == ' ' || b[j] == '=') j++;
+            while (b[j] >= '0' && b[j] <= '9') { v = v * 10 + (b[j] - '0'); any = 1; j++; if (v > 1000) break; }
+            if (any) volume = v > 100 ? 100 : v;
+            break;
+        }
+    }
+}
+
+/* /SOUND.TXT = "<jack|gpio|i2s>" + "volume N" (the first word "auto" = the board's default output) */
+static void save_config(void)
+{
+    static const char *name[3] = { "jack", "gpio", "i2s" };
+    char b[40];
+    int n = 0;
+    const char *m = out_gpio >= 0 && out_gpio <= 2 ? name[out_gpio] : "auto";
+    while (*m) b[n++] = *m++;
+    b[n++] = '\r'; b[n++] = '\n';
+    const char *k = "volume ";
+    while (*k) b[n++] = *k++;
+    if (volume >= 100) b[n++] = '1', b[n++] = '0', b[n++] = '0';
+    else { if (volume >= 10) b[n++] = (char)('0' + volume / 10); b[n++] = (char)('0' + volume % 10); }
+    b[n++] = '\r'; b[n++] = '\n';
+    if (fat_mounted()) fat_write_file("/SOUND.TXT", b, (u32)n);
 }
 
 int sound_output_mode(void) { read_config(); return out_gpio < 0 ? OUT_JACK : out_gpio; }
@@ -148,17 +177,18 @@ void sound_poll(void)
 int  sound_playing(void) { return playing; }
 void sound_volume(int v)
 {
+    read_config();                                   /* so the saved volume does not overwrite this one later */
     volume = v < 0 ? 0 : v > 100 ? 100 : v;
     i2s_volume(volume);
     if (playing && freq_now && out_gpio != OUT_I2S) sound_tone(freq_now, 0);
 }
-int  sound_get_volume(void) { return volume; }
+void sound_volume_save(int v) { sound_volume(v); save_config(); }   /* 0.183: the 'sound volume' command keeps it */
+int  sound_get_volume(void) { read_config(); return volume; }
 
 /* 0 = jack, 1 = GPIO18/19 (PWM), 2 = I2S DAC; sound_output saves it in /SOUND.TXT,
  * sound_use only switches (the JSON API plays one sound on another output) */
 static void set_output(int mode, int save)
 {
-    static const char *name[3] = { "jack\r\n", "gpio\r\n", "i2s\r\n" };
     read_config();
     if (playing) sound_stop();
     mmio_write(PWM_CTL, pwm_dim_ctl());
@@ -168,7 +198,7 @@ static void set_output(int mode, int save)
     cfg_read = 1;
     pick_pins();
     if (mode == OUT_I2S) { i2s_volume(volume); i2s_start(); }
-    if (save && fat_mounted()) fat_write_file("/SOUND.TXT", name[mode], (u32)strlen(name[mode]));
+    if (save) save_config();
 }
 void sound_output(int mode) { set_output(mode, 1); }
 void sound_use(int mode)    { set_output(mode, 0); }
@@ -213,12 +243,61 @@ static int test_wait(u32 ms)                             /* 1 = Ctrl+C / q */
     return 0;
 }
 
+/* 0.183: the same for the I2S DAC (owner: 'sound test' tested the jack although the output was i2s) */
+static void i2s_regs(void)
+{
+    u32 sel1 = mmio_read(GPFSEL0 + 4), sel2 = mmio_read(GPFSEL0 + 8);
+    kprintf("  PCM CS=%x MODE=%x TXC=%x  GPIO18 fn %u, 19 fn %u, 21 fn %u (4 = ALT0 = PCM)\n",
+            mmio_read(0x3F203000), mmio_read(0x3F203008), mmio_read(0x3F203010),
+            (sel1 >> 24) & 7, (sel1 >> 27) & 7, (sel2 >> 3) & 7);
+    i2s_status();
+}
+
+static void sound_test_i2s(void)
+{
+    sound_exclusive(1);
+    pick_pins();
+    if (!i2s_running()) i2s_start();
+    i2s_volume(volume);
+    kprintf("sound test (I2S DAC): GPIO18 BCLK, GPIO19 LRCLK, GPIO21 DIN, volume %d %%. Listen; q stops.\n", volume);
+    if (!volume) kprintf("  volume is 0! ('sound volume 80')\n");
+    kprintf("1/2  tone 440 Hz, 2 s (the tone generator of the I2S sink)\n");
+    sound_tone(440, 0);
+    i2s_regs();
+    if (test_wait(2000)) { sound_stop(); goto done; }
+    sound_stop();
+    test_wait(500);
+    kprintf("2/2  sine 440 Hz, 2 s, a stream through the DMA ring (the WAV / video path)\n");
+    if (audio_open(44100, 1) == 0) {
+        static short buf[441 * 2];
+        u32 phase = 0, step = (u32)(((u64)440 << 32) / 44100);
+        int stopped = 0;
+        for (int n = 0; n < 200 && !stopped; n++) {
+            for (int k = 0; k < 441; k++) {
+                int v = audio_sine(phase) * volume / 100;
+                buf[k * 2] = buf[k * 2 + 1] = (short)v;
+                phase += step;
+            }
+            audio_write(buf, 441);
+            int c = con_trygetc();
+            if (c == 3 || c == 'q') stopped = 1;
+            if (n == 100) i2s_regs();
+        }
+        audio_close(stopped);
+        i2s_regs();
+    } else kprintf("  audio_open failed\n");
+done:
+    sound_stop();
+    sound_exclusive(0);
+    kprintf("Did you hear 1 and 2? No sound: check the 5 V of the amplifier (under-voltage pulls it down), GND shared with the Pi, SD pin not grounded.\n");
+}
+
 void sound_test(void)
 {
     int t = board_type();
     read_config();
     int was = out_gpio;
-    if (out_gpio == OUT_I2S) { kprintf("output is i2s - testing the jack / GPIO PWM anyway\n"); out_gpio = OUT_JACK; }
+    if (out_gpio == OUT_I2S) { sound_test_i2s(); return; }
     pick_pins();
     sound_exclusive(1);                                  /* no JSON API sound in between */
     kprintf("sound test: board type %x, pins GPIO%d + GPIO%d (fn %d), volume %d %%. Listen; q stops.\n",

@@ -139,6 +139,15 @@ static void route(int from, const char *t, const u8 *p, int pn, int retain)
             } else last_prob = "retained table full";
         }
     }
+    /* 0.183: "<base>/status" = offline (a board's last will or its own message) - the other retained values under
+     * "<base>/" (modem, gps, gpio, ...) are stale now and would show a switched-off board as alive: forget them */
+    if (retain && pn == 7 && !memcmp_n(p, "offline", 7)) {
+        int tl = slen(t);
+        if (tl > 7 && !strcmp(t + tl - 7, "/status")) {
+            for (int i = 0; i < NRET; i++)
+                if (R[i].used && !strncmp(R[i].t, t, (u32)(tl - 6)) && strcmp(R[i].t, t)) R[i].used = 0;
+        }
+    }
     int sent = 0;
     for (int i = 0; i < NC; i++) {
         struct cl *c = &C[i];

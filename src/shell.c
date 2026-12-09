@@ -659,7 +659,7 @@ static void cmd_playwav(int argc, char **argv)
 static void cmd_sound(int argc, char **argv)
 {
     u64 v;
-    if (argc > 2 && !strcmp(argv[1], "volume") && parse_num(argv[2], &v)) sound_volume((int)v);
+    if (argc > 2 && !strcmp(argv[1], "volume") && parse_num(argv[2], &v)) sound_volume_save((int)v);
     else if (argc > 2 && !strcmp(argv[1], "out") && !strcmp(argv[2], "jack")) sound_output(0);
     else if (argc > 2 && !strcmp(argv[1], "out") && !strcmp(argv[2], "gpio")) sound_output(1);
     else if (argc > 2 && !strcmp(argv[1], "out") && !strcmp(argv[2], "i2s")) sound_output(2);
