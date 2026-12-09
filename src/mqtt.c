@@ -484,6 +484,12 @@ static void incoming(const char *t, int tl, const char *p, int pl)
         if (!sub[k] && k > 8) pwm_mqtt_cmd(pin, p, pl);
         return;
     }
+    if (!strncmp(sub, "set/pca/", 8)) {                   /* 0.178: PCA9685 channel: 0-100 / ON / OFF / angle:90 / us:1500 */
+        int ch = 0, k = 8;
+        while (sub[k] >= '0' && sub[k] <= '9' && ch < 100) ch = ch * 10 + (sub[k++] - '0');
+        if (!sub[k] && k > 8) pca_mqtt_cmd(ch, p, pl);
+        return;
+    }
     if (!strcmp(sub, "set/publish")) { publish_state(); return; }
     if (!strcmp(sub, "set/camera")) { camera_mqtt_request(); return; }
     if (!strcmp(sub, "set/doorbell")) { doorbell_ring_request(); return; }        /* 0.151: simulated press */
@@ -684,6 +690,7 @@ void mqtt_poll(int have_ip)
                    if (alarm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
                    else if (lock_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
                    else if (pwm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
+                   else if (pca_mqtt_next(as, sizeof(as), ap, sizeof(ap))) publish(as, ap, 1);
                    else if (modem_gps_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
                    else if (modem_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt); }
         }

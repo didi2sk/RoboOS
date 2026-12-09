@@ -314,6 +314,20 @@ int  i2c_probe_write(u8 addr);        /* 1-byte write of 0x00: for write-only OL
 int  i2c_write_noack(u8 addr, const void *buf, int n);   /* bit-banged, ACK ignored (displays without ACK) */
 void i2c_cmd(int argc, char **argv);
 
+/* pca9685.c - 16 channel PWM / servo board on I2C 0x40 (v0.178) */
+void pca_boot(void);
+void pca_poll(void);                                   /* core 0, con_trygetc */
+void pca_cmd(int argc, char **argv);
+const char *pca_set(int ch, const char *what, int val10);                 /* what: pct (tenths) angle (tenths) us off */
+const char *pca_config(int ch, int servo, int umin, int umax, const char *name);   /* -1 = keep */
+const char *pca_global(int enable, int newhz, int newaddr, int rest);              /* -1 = keep */
+int  pca_enabled(void);
+int  pca_present(void);
+int  pca_info(char *o, int max);
+int  pca_json(char *o, int max);
+void pca_mqtt_cmd(int ch, const char *p, int plen);
+int  pca_mqtt_next(char *sub, int smax, char *pl, int pmax);
+
 /* sensors.c - BME280/BMP280, ADS1115, DS3231 found on the I2C bus */
 #define SV_CPU   1
 #define SV_TEMP  2
@@ -433,6 +447,7 @@ const char *hue_cmd(const char *cmd, int id, int gpio, const char *name, int dim
 int  hue_cfg_json(char *o, int max);
 void hue_shell(int argc, char **argv);
 extern const char hue_page[];
+extern const char pca_page[];
 void pwm_boot(void);
 void pwm_poll(void);                           /* core 0, con_trygetc */
 void pwm_cmd(int argc, char **argv);

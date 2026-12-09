@@ -719,6 +719,7 @@ static int build_home(char *dst, int max)
     card("/alarm", "Alarm", "state, arm / disarm, zones, keypad and cards, settings");
     card("/lock", "Door access", "open the door, users with codes and cards, who came and when");
     card("/pins", "Pins", "the 40-pin header: what every pin does, who uses it, switch outputs");
+    card("/pca", "Servos / PWM", "PCA9685 board: 16 channels, servo angles and LED dimming");
     card("/hue", "Alexa lights", "Philips Hue emulation: outputs and dimmers as lights for Alexa");
     card("/camera", "Camera", "live picture, photo, exposure, colours, IR light");
     if (intercom_enabled()) card("/door", "Door intercom", "listen to the door, hold to talk");
@@ -1182,6 +1183,10 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
     } else if (!strcmp(path, "/lock")) {                 /* 0.153: door access page */
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                      lock_page, (u32)strlen(lock_page));
+        return 3;
+    } else if (!strcmp(path, "/pca")) {                  /* 0.178: PCA9685 servo / PWM board */
+        stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                     pca_page, (u32)strlen(pca_page));
         return 3;
     } else if (!strcmp(path, "/hue")) {                  /* 0.162: Hue lights for Alexa - settings */
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",

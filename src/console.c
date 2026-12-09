@@ -186,6 +186,7 @@ static int raw_trygetc(void)
     camera_poll();                              /* camera pictures for the web page (0.104) */
     doorbell_poll();
     alarm_poll();                               /* burglar alarm (0.120) */
+    pca_poll();                                 /* 0.178: PCA9685 channels */
     hue_poll();                                 /* 0.162: save the Hue lights file */
     pwm_poll();                                 /* 0.155: PWM outputs (requests from the web / MQTT, repairs) */
     pins_poll();                                /* 0.154: writes /PINS.TXT after web changes */
