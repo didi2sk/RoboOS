@@ -4,7 +4,7 @@
  *
  * Supported: CONNECT (user name + password, last will, clean session only), PUBLISH QoS 0 and 1 (QoS 1 is acknowledged and
  * delivered as QoS 0), retained messages, SUBSCRIBE with + and # wildcards (granted QoS 0), UNSUBSCRIBE, PINGREQ, DISCONNECT,
- * keep-alive. Not supported: QoS 2 (the client is dropped), persistent sessions, MQTT 5, TLS, packets over 2 KB (skipped),
+ * keep-alive. QoS 2 is accepted (PUBREC / PUBCOMP, delivered as QoS 0). Not supported: persistent sessions, MQTT 5, TLS, packets over 2 KB (skipped),
  * retained payloads over 640 bytes (delivered, not kept).
  * /BROKER.TXT: state on|off / port 1883 / auth on|off / user <name> <password> (max 4).
  * Login is separate from the broker switch: 'broker auth on' needs a user name + password in every CONNECT; the board's own
@@ -284,11 +284,11 @@ static void handle_publish(struct cl *c, u8 type, const u8 *p, int len)
     for (int i = 0; i < tl; i++) t[i] = (char)p[2 + i];
     t[tl] = 0;
     int id = 0;
-    if (qos == 2) { last_prob = "QoS 2 is not supported"; cl_close(c, 1); return; }
-    if (qos == 1) { if (off + 2 > len) { cl_close(c, 1); return; } id = rd16(p + off); off += 2; }
+    if (qos >= 1) { if (off + 2 > len) { cl_close(c, 1); return; } id = rd16(p + off); off += 2; }
     for (int i = 0; i < tl; i++) if (t[i] == '+' || t[i] == '#') return;
     route((int)(c - C), t, p + off, len - off, retain);
-    if (qos == 1) { u8 b[4] = { 0x40, 2, (u8)(id >> 8), (u8)id }; cwrite(c, b, 4); }
+    /* QoS 2: delivered at once (as QoS 0), PUBREC now, PUBCOMP when the PUBREL comes */
+    if (qos >= 1) { u8 b[4] = { (u8)(qos == 2 ? 0x50 : 0x40), 2, (u8)(id >> 8), (u8)id }; cwrite(c, b, 4); }
 }
 
 static void handle_subscribe(struct cl *c, const u8 *p, int len)
@@ -348,6 +348,7 @@ static void handle(struct cl *c, const u8 *p, int len, u8 type)
     case 10: handle_unsubscribe(c, p, len); break;
     case 12: { u8 b[2] = { 0xD0, 0 }; cwrite(c, b, 2); break; }
     case 14: c->clean_close = 1; c->will_on = 0; cl_close(c, 0); break;
+    case 6: if (len >= 2) { u8 b[4] = { 0x70, 2, p[0], p[1] }; cwrite(c, b, 4); } break;   /* PUBREL -> PUBCOMP */
     case 4: break;                                      /* PUBACK of something we never sent QoS 1 */
     default: break;                                     /* PUBREL / PUBREC ...: ignored */
     }
