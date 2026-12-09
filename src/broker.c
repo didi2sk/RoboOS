@@ -56,6 +56,8 @@ static u32 fails; static u64 fail_t;
 static int cfg_dirty;
 static u64 save_at;
 static const char *last_prob = "";
+static int dbg_on;                                  /* `broker debug on`: every packet to the console */
+#define DBG(...) do { if (dbg_on) { con_color(COL_YELLOW); kprintf("[BROKER] "); kprintf(__VA_ARGS__); kprintf("\n"); con_color(COL_DEFAULT); } } while (0)
 static u8 tx[RXMAX + 160];
 
 /* ---- hooks into mqtt.c (the board's own client) ---- */
@@ -137,11 +139,14 @@ static void route(int from, const char *t, const u8 *p, int pn, int retain)
             } else last_prob = "retained table full";
         }
     }
+    int sent = 0;
     for (int i = 0; i < NC; i++) {
         struct cl *c = &C[i];
         if (!c->used || !c->connected || i == from || !cl_matches(c, t)) continue;
+        sent++;
         send_pub(c, t, p, pn, 0);                         /* QoS 0: dropped when the client is slow */
     }
+    DBG("publish \"%s\" %d bytes retain %d -> %d subscriber(s)", t, pn, retain, sent);
     if (from >= 0 && mqtt_is_local()) mqtt_local_in(t, slen(t), (const char *)p, pn);   /* the board's own set/ and cmd/ */
 }
 
@@ -304,6 +309,7 @@ static void handle_subscribe(struct cl *c, const u8 *p, int len)
         char f[FLEN];
         int ok = fl > 0 && fl < FLEN;
         if (ok) { for (int i = 0; i < fl; i++) f[i] = (char)p[k + i]; f[fl] = 0; }
+        DBG("subscribe \"%s\" (asked QoS %d)", ok ? f : "?", p[k + fl]);
         k += fl + 1;                                      /* + the requested QoS */
         int idx = -1;
         if (ok) {
@@ -340,6 +346,7 @@ static void handle_unsubscribe(struct cl *c, const u8 *p, int len)
 static void handle(struct cl *c, const u8 *p, int len, u8 type)
 {
     int t = type >> 4;
+    DBG("packet type %d flags %d length %d", t, type & 15, len);
     if (!c->connected && t != 1) { cl_close(c, 1); return; }
     switch (t) {
     case 1: if (c->connected) { cl_close(c, 1); return; } handle_connect(c, p, len); break;
@@ -394,9 +401,10 @@ static err_t b_recv(void *arg, struct tcp_pcb *tp, struct pbuf *pb, err_t err)
     struct cl *c = arg;
     (void)err;
     if (!c || !c->used) { if (pb) pbuf_free(pb); return ERR_OK; }
-    if (!pb) { cl_free(c, 0); return ERR_OK; }                    /* the client closed */
+    if (!pb) { DBG("client closed the connection"); cl_free(c, 0); return ERR_OK; }                    /* the client closed */
     c->last_rx = timer_us();
     int n = pb->tot_len;
+    if (dbg_on) { u8 h[8]; int hm = n < 8 ? n : 8; pbuf_copy_partial(pb, h, (u16)hm, 0); DBG("rx %d bytes: %x %x %x %x %x %x %x %x", n, hm > 0 ? h[0] : 0, hm > 1 ? h[1] : 0, hm > 2 ? h[2] : 0, hm > 3 ? h[3] : 0, hm > 4 ? h[4] : 0, hm > 5 ? h[5] : 0, hm > 6 ? h[6] : 0, hm > 7 ? h[7] : 0); }
     u8 tmp[256];
     for (int off = 0; off < n; ) {
         int m = n - off < (int)sizeof(tmp) ? n - off : (int)sizeof(tmp);
@@ -587,6 +595,7 @@ void broker_cmd(int argc, char **argv)
         if (!found) { io_unlock(); kprintf("no such user\n"); return; }
         changed = 1;
     }
+    else if (argc > 1 && !strcmp(argv[1], "debug")) { dbg_on = argc < 3 || !strcmp(argv[2], "on"); kprintf("broker debug %s\n", dbg_on ? "on" : "off"); }
     else if (argc > 2 && !strcmp(argv[1], "retained") && !strcmp(argv[2], "clear")) { for (int i = 0; i < NRET; i++) R[i].used = 0; }
     else if (argc > 2 && !strcmp(argv[1], "kick")) { for (int i = 0; i < NC; i++) if (C[i].used && !strcmp(C[i].id, argv[2])) cl_close(&C[i], 1); }
     else if (argc > 1 && strcmp(argv[1], "status") && strcmp(argv[1], "clients")) {
