@@ -721,6 +721,53 @@ logged_in:;
         put("{\"ok\":"); put(r ? "false" : "true"); put(",\"message\":"); put_str(msg); put("}\n");
         return olen;
     }
+    if (!strcmp(path, "/api/pca")) {                      /* 0.178: PCA9685 servo / PWM board (pca9685.c) */
+        if (get) {
+            head(200);
+            olen += pca_json(out + olen, omax - olen);
+            return olen;
+        }
+        if (!post) return fail(405, "use GET or POST");
+        char key[16], sv[32], name[20] = "";
+        int ch = -1, servo = -1, umin = -1, umax = -1, en_v = -1, hz_v = -1, rest_v = -1, pct = -1, ang = -1, us = -1, off = 0, has_name = 0;
+        long n = 0;
+        jp = body; jend = body + blen; jerr = 0;
+        if (!eat('{')) return fail(400, "expected {\"ch\":0,\"pct\":50}");
+        if (peek() != '}') do {
+            if (value(&n, key, sizeof(key)) != J_STR) return fail(400, jerr ? jerr : "expected a key");
+            if (!eat(':')) return fail(400, "expected ':'");
+            int k = value(&n, sv, sizeof(sv));
+            if (k == J_NONE) return fail(400, jerr);
+            int bv = k == J_TRUE ? 1 : k == J_FALSE ? 0 : -1;
+            if (!strcmp(key, "ch") && k == J_NUM) ch = (int)n;
+            else if (!strcmp(key, "pct") && k == J_NUM) pct = (int)n;
+            else if (!strcmp(key, "angle") && k == J_NUM) ang = (int)n;
+            else if (!strcmp(key, "us") && k == J_NUM) us = (int)n;
+            else if (!strcmp(key, "off") && bv >= 0) off = bv;
+            else if (!strcmp(key, "servo") && bv >= 0) servo = bv;
+            else if (!strcmp(key, "min") && k == J_NUM) umin = (int)n;
+            else if (!strcmp(key, "max") && k == J_NUM) umax = (int)n;
+            else if (!strcmp(key, "name") && k == J_STR) { scopy(name, sv, sizeof(name)); has_name = 1; }
+            else if (!strcmp(key, "enabled") && bv >= 0) en_v = bv;
+            else if (!strcmp(key, "restore") && bv >= 0) rest_v = bv;
+            else if (!strcmp(key, "hz") && k == J_NUM) hz_v = (int)n;
+            else return fail(400, "keys: ch, pct 0-100, angle 0-180, us, off, servo, min, max, name, enabled, restore, hz");
+        } while (eat(','));
+        if (!eat('}')) return fail(400, "expected ',' or '}'");
+        const char *e = 0;
+        if (en_v >= 0 || hz_v >= 0 || rest_v >= 0) e = pca_global(en_v, hz_v, -1, rest_v);
+        if (!e && ch >= 0 && (servo >= 0 || umin >= 0 || umax >= 0 || has_name)) {
+            if ((umin >= 0) != (umax >= 0)) e = "min and max go together";
+            else e = pca_config(ch, servo, umin, umax, has_name ? name : 0);
+        }
+        if (!e && ch >= 0 && off) e = pca_set(ch, "off", 0);
+        else if (!e && ch >= 0 && pct >= 0) e = pca_set(ch, "pct", pct * 10);
+        else if (!e && ch >= 0 && ang >= 0) e = pca_set(ch, "angle", ang * 10);
+        else if (!e && ch >= 0 && us >= 0) e = pca_set(ch, "us", us);
+        head(e ? 400 : 200);
+        put("{\"ok\":"); put(e ? "false" : "true"); put(",\"message\":"); put_str(e ? e : ""); put("}\n");
+        return olen;
+    }
     if (!strcmp(path, "/api/hue")) {                      /* 0.162: Philips Hue emulation for Alexa (hue.c) - settings */
         if (get) {
             head(200);

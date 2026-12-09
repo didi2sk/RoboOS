@@ -48,6 +48,11 @@ static int rxn;
 
 #define KEEPALIVE 60
 
+/* 0.179: 'mqtt broker local' = no TCP, the board's client talks to the built-in broker (broker.c) inside the kernel */
+void broker_inject(const char *t, const char *p, int pn, int retain);
+int  broker_on(void);
+static int is_local(void) { return !strcmp(broker, "local"); }
+
 /* ---------------- packets ---------------- */
 
 static u8 txb[1536];
@@ -125,6 +130,7 @@ static err_t m_sent(void *arg, struct tcp_pcb *tp, u16_t len)
 static int publish_raw(const char *t, const char *payload, int plen, int retain)
 {
     if (st != M_UP) return -1;
+    if (is_local()) { broker_inject(t, payload, plen, retain); sent++; return 0; }
     if (big_on) return -4;                                /* a photo is going out */
     txn = 5;
     b_str(t);
@@ -484,6 +490,12 @@ static void incoming(const char *t, int tl, const char *p, int pl)
         if (!sub[k] && k > 8) pwm_mqtt_cmd(pin, p, pl);
         return;
     }
+    if (!strncmp(sub, "set/pca/", 8)) {                   /* 0.178: PCA9685 channel: 0-100 / ON / OFF / angle:90 / us:1500 */
+        int ch = 0, k = 8;
+        while (sub[k] >= '0' && sub[k] <= '9' && ch < 100) ch = ch * 10 + (sub[k++] - '0');
+        if (!sub[k] && k > 8) pca_mqtt_cmd(ch, p, pl);
+        return;
+    }
     if (!strcmp(sub, "set/publish")) { publish_state(); return; }
     if (!strcmp(sub, "set/camera")) { camera_mqtt_request(); return; }
     if (!strcmp(sub, "set/doorbell")) { doorbell_ring_request(); return; }        /* 0.151: simulated press */
@@ -656,10 +668,19 @@ void mqtt_poll(int have_ip)
 {
     u64 now = timer_us();
     if (st == M_OFF) return;
-    if (!have_ip) { if (st != M_WAIT) drop("no network", 1); return; }
+    if (!have_ip && !is_local()) { if (st != M_WAIT) drop("no network", 1); return; }
     switch (st) {
     case M_WAIT:
         if (now < retry_at) return;
+        if (is_local()) {                                   /* the built-in broker: no socket */
+            if (!broker_on()) return;
+            st = M_UP; why = ""; last_rx = now;
+            publish("status", "online", 1);
+            if (discovery) ha_discovery();
+            next_state = now;
+            con_color(COL_CYAN); kprintf("\n[MQTT] using the built-in broker, topic %s/...\n", base); con_color(COL_DEFAULT);
+            return;
+        }
         st = M_DNS;
         last_rx = now;
         {
@@ -672,18 +693,20 @@ void mqtt_poll(int have_ip)
         if (now - last_rx > 15000000ULL) drop("no answer from the broker", 1);
         return;
     case M_UP:
-        if (now - last_rx > (KEEPALIVE + KEEPALIVE / 2) * 1000000ULL) { drop("broker silent (keep-alive)", 1); return; }
+        if (is_local()) { if (!broker_on()) { drop("the built-in broker was switched off", 0); return; } }
+        else if (now - last_rx > (KEEPALIVE + KEEPALIVE / 2) * 1000000ULL) { drop("broker silent (keep-alive)", 1); return; }
         if (big_on) { big_pump(); return; }               /* the photo first */
         if (rediscover) { rediscover = 0; if (discovery) { ha_camera(); ha_alarm(); ha_lock(); ha_pwm(); ha_gps(); ha_modem(); } alarm_mqtt_resend(); lock_mqtt_resend(); pwm_mqtt_resend(); }
-        if (now - last_tx > (KEEPALIVE / 2) * 1000000ULL) { txn = 5; send_packet(0xC0); }   /* PINGREQ */
+        if (pcb && now - last_tx > (KEEPALIVE / 2) * 1000000ULL) { txn = 5; send_packet(0xC0); }   /* PINGREQ */
         if (interval > 0 && now >= next_state) { publish_state(); next_state = now + (u64)interval * 1000000; }
         { struct ble_th b; if (bt_ble_next(&b)) ble_publish(&b); }   /* Bluetooth thermometers, one per poll */
-        if (pcb && tcp_sndbuf(pcb) > 1500) {                            /* the alarm: discovery, state, zones, events */
+        if (pcb ? tcp_sndbuf(pcb) > 1500 : is_local()) {                            /* the alarm: discovery, state, zones, events */
             if (ha_al) ha_alarm_step();
             else { static char ap[600]; char as[32]; int rt = 0;
                    if (alarm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
                    else if (lock_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
                    else if (pwm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
+                   else if (pca_mqtt_next(as, sizeof(as), ap, sizeof(ap))) publish(as, ap, 1);
                    else if (modem_gps_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
                    else if (modem_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt); }
         }
@@ -757,6 +780,8 @@ static void save(void)
 /* ---------------- for programs, BASIC and the shell (core 0, io lock taken here) ---------------- */
 
 int mqtt_connected(void) { return st == M_UP; }
+int mqtt_is_local(void) { return st == M_UP && is_local(); }
+void mqtt_local_in(const char *t, int tl, const char *p, int pl) { incoming(t, tl, p, pl); }
 
 /* core 0: a JPEG to <base>/camera (retained). The buffer must stay until mqtt_photo_busy() is 0.
  * 0 = sending, -1 not connected, -2 the last photo is still going out */
@@ -831,7 +856,7 @@ void mqtt_cmd(int argc, char **argv)
     } else if (argc > 1 && !strcmp(argv[1], "state")) { if (st == M_UP) publish_state(); }
     else if (argc > 1) {
         io_unlock();
-        kprintf("usage: mqtt [broker <host> [port] | user <name> <password> | topic <base> | interval <s>\n"
+        kprintf("usage: mqtt [broker <host> [port] | broker local (the built-in broker) | user <name> <password> | topic <base> | interval <s>\n"
                 "             | discovery on|off | off | pub <topic> <text> | state]\n");
         return;
     }

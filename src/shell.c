@@ -754,6 +754,8 @@ static const struct cmd cmds[] = {
     { "led",    "on|off|blink [n]",     "control the green ACT LED",       cmd_led    },
     { "pins",   "[label|keep|forget <gpio>]", "the 40-pin header: function, level, who uses each pin; web page /pins", pins_cmd },
     { "hue",    "[on|off|add|del|test|shield]", "Philips Hue emulation: outputs as lights for Alexa", hue_shell },
+    { "broker", "[on|off|auth on|off|user add <n> <p>|port <n>]", "built-in MQTT broker (no server needed; 'mqtt broker local')", broker_cmd },
+    { "pca",    "[on|off|<ch> <0-100>|servo <ch> <0-180>|...]", "PCA9685 16 channel PWM / servo board (I2C 0x40)", pca_cmd },
     { "pwm",    "[<gpio> <0-100|on|off|free> [Hz]]", "hardware PWM output (dimming) on GPIO12 / 13 / 18 / 19", pwm_cmd },
     { "gpio",   "[pin op]",             "pin states / in out hi lo toggle read", cmd_gpio },
     { "mem",    "<addr> [length]",      "memory hexdump",                  cmd_mem    },
@@ -1013,7 +1015,7 @@ void shell_run(void)
             if (!hist_expand(line)) { kprintf("%s: not in the history\n", line); hist.n--; continue; }
         }
         if (len > 0 && (!strncmp(line, "alarm arm ", 10) || !strncmp(line, "alarm home ", 11) || !strncmp(line, "alarm disarm ", 13) ||
-                        !strncmp(line, "alarm code ", 11) || !strncmp(line, "alarm key ", 10) || !strncmp(line, "lock user ", 10)) && hist.n > 0 &&
+                        !strncmp(line, "alarm code ", 11) || !strncmp(line, "alarm key ", 10) || !strncmp(line, "lock user ", 10) || !strncmp(line, "broker user ", 12)) && hist.n > 0 &&
             !strcmp(hist.line[(hist.n - 1) % LE_HIST], line)) hist.n--;    /* the alarm code never goes to the history */
         if (len > 0 && !strncmp(line, "ai key ", 7) && hist.n > 0 &&
             !strcmp(hist.line[(hist.n - 1) % LE_HIST], line)) hist.n--;    /* the API key never goes to the history */
