@@ -1,3 +1,4 @@
+#include "navbar.h"
 /* lockpage.c - the door access page (0.153): GET /lock. GENERATED from lock.html (one quoted line per HTML line).
  * GET /api/lock every 2 s (state, users, log, settings), POST /api/lock {cmd: open | user | del | learn | set}. */
 const char lock_page[] =
@@ -21,6 +22,7 @@ const char lock_page[] =
 ".set div{display:flex;flex-direction:column;gap:3px}\n"
 "a{color:#7cf}\n"
 "</style></head><body>\n"
+NAVBAR
 "<h1>RoboOS door access</h1>\n"
 "<div id=\"tok\">API token: <input id=\"tk\" type=\"password\"> <button onclick=\"setTok()\">OK</button></div>\n"
 "<div class=\"card row\"><div style=\"flex:1\"><div id=\"state\">-</div><div class=\"small\" id=\"sub\"></div></div>\n"
@@ -53,7 +55,7 @@ const char lock_page[] =
 "<div><label>beep</label><select id=\"s_beep\"><option>on</option><option>off</option></select></div>\n"
 "<div><label>Home Assistant (MQTT)</label><select id=\"s_mqtt\"><option>on</option><option>off</option></select></div>\n"
 "</div><div class=\"row\" style=\"margin-top:10px\"><button onclick=\"saveSet()\">Save settings</button><span class=\"small\" id=\"rd\"></span></div></div>\n"
-"<div class=\"small\">Readers (keypad, card reader, knob) are set with the alarm: <a href=\"/alarm\">/alarm</a>. <a href=\"/\">Home</a></div>\n"
+"<div class=\"small\">Readers (keypad, card reader, knob) are set with the alarm: <a href=\"/alarm\">/alarm</a>.</div>\n"
 "<script>\n"
 "let tok=localStorage.getItem('roboos_token')||'',S=null,filled=false;\n"
 "const $=i=>document.getElementById(i);\n"

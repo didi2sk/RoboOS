@@ -1,3 +1,4 @@
+#include "navbar.h"
 /* pcapage.c - the PCA9685 servo / PWM page (0.178): GET /pca. GENERATED from pca.html (one quoted line per HTML line).
  * GET/POST /api/pca (admin token). */
 const char pca_page[] =
@@ -16,8 +17,9 @@ const char pca_page[] =
 "#msg{min-height:1.4em;color:#ffcc55}\n"
 ".val{min-width:6.5em;text-align:right;font-variant-numeric:tabular-nums}\n"
 "</style></head><body>\n"
+NAVBAR
 "<h1>Servos / PWM (PCA9685)</h1>\n"
-"<div class=\"dim\"><a href=\"/\" style=\"color:#7ab\">&larr; RoboOS</a> &middot; token: <input id=\"tk\" type=\"password\" size=\"14\" placeholder=\"API token\"></div>\n"
+"<div class=\"dim\">token: <input id=\"tk\" type=\"password\" size=\"14\" placeholder=\"API token\"></div>\n"
 "<div id=\"msg\"></div>\n"
 "<div class=\"card\">\n"
 "<div class=\"row\"><label><input type=\"checkbox\" id=\"en\" onchange=\"glob()\"> driver on</label>\n"

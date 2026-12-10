@@ -1,3 +1,4 @@
+#include "navbar.h"
 /* termpage.c - the web terminal page (0.152): GET /term. GENERATED from term.html (one quoted line per HTML line).
  * Polls GET /api/term?from=N (first line "next cols rows", then the console bytes incl. escape sequences) into a
  * small screen model (cols x rows + scrollback; CSI m H J K A-D), keys go to POST /api/term (admin token). */
@@ -22,9 +23,10 @@ const char term_page[] =
 "#tok{display:none}#tok input{width:200px}\n"
 "a{color:#7cf}\n"
 "</style></head><body>\n"
+NAVBAR
 "<div class=\"top\"><h1>RoboOS terminal</h1><span id=\"st\">connecting...</span>\n"
 "<span id=\"tok\">API token: <input id=\"tk\" type=\"password\"> <button onclick=\"setTok()\">OK</button></span>\n"
-"<span style=\"flex:1\"></span><button onclick=\"fontStep(-1)\">A-</button><button onclick=\"fontStep(1)\">A+</button><button id=\"fitb\" onclick=\"fitToggle()\" title=\"the whole board screen in the window\">Fit</button><a href=\"/\">Home</a></div>\n"
+"<span style=\"flex:1\"></span><button onclick=\"fontStep(-1)\">A-</button><button onclick=\"fontStep(1)\">A+</button><button id=\"fitb\" onclick=\"fitToggle()\" title=\"the whole board screen in the window\">Fit</button></div>\n"
 "<div id=\"wrap\" tabindex=\"0\"><pre id=\"scr\"></pre></div>\n"
 "<div class=\"keys\"><input id=\"line\" placeholder=\"type a command + Enter (or click the black area and type)\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\">\n"
 "<button onclick=\"sendK('\\x03')\">Ctrl+C</button><button onclick=\"sendK('\\x1b')\">Esc</button><button onclick=\"sendK('\\t')\">Tab</button>\n"

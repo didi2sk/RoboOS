@@ -1,3 +1,4 @@
+#include "navbar.h"
 /* updatepage.c - the kernel update web page (0.122): GET /update. Check GitHub (or /UPDATE.TXT's address) for a new
  * kernel8.img and install it with one button; the board downloads it itself (like 'update get'), writes it with a
  * backup (KERNEL8.BAK), reboots, and the page waits until the new version answers. Uses GET|POST /api/kernel with
@@ -14,6 +15,7 @@ const char update_page[] =
 "#msg{margin:14px 0;min-height:1.4em;color:#ffb060;font-size:1.05em}"
 "#tok{display:none;margin:8px 0}#tok input{width:60%}.hint{color:#889;font-size:.9em;margin-top:18px}"
 "</style></head><body>"
+NAVBAR
 "<h1>RoboOS kernel update</h1>"
 "<div id=\"tok\">API token: <input id=\"tk\" type=\"password\"> <button onclick=\"setTok()\">OK</button></div>"
 "<div>running <span class=\"v\" id=\"run\">?</span> &nbsp; on GitHub <span class=\"v\" id=\"av\">-</span></div>"
@@ -23,7 +25,7 @@ const char update_page[] =
 "<div id=\"msg\"></div>"
 "<div class=\"hint\">The board downloads kernel8.img itself (default: github.com/didi2sk/RoboOS, another address: "
 "'update url' on the board), keeps the old one as KERNEL8.BAK and reboots. If the new one does not start: "
-"'update restore' on the board, or rename KERNEL8.BAK to kernel8.img on a PC. <a href=\"/\">back</a></div>"
+"'update restore' on the board, or rename KERNEL8.BAK to kernel8.img on a PC.</div>"
 "<script>\n"
 "let tok=localStorage.getItem('roboos_token')||'',busy=0,want='',timer=0;\n"
 "const $=id=>document.getElementById(id);\n"

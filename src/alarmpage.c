@@ -1,3 +1,4 @@
+#include "navbar.h"
 /* alarmpage.c - the alarm web page (0.120): GET /alarm. State, arm / disarm with the code, zones live, the last
  * alarm photo + video, the event log, settings + zone editor + keypad / reader / card lines (POST /api/alarm
  * {"config":"..."} = /ALARM.TXT lines). Same login / token as /camera (localStorage "roboos_token").
@@ -27,6 +28,7 @@ const char alarm_page[] =
 ".hint{color:#889;font-size:.85em}\n"
 "#ph img{max-width:100%;border:1px solid #333;margin-top:6px}\n"
 "</style></head><body>\n"
+NAVBAR
 "<h1>RoboOS alarm</h1>\n"
 "<div id=\"tok\">API token: <input id=\"tk\" type=\"password\"> <button onclick=\"setTok()\">OK</button></div>\n"
 "<div id=\"wrap\"><div class=\"col\">\n"
