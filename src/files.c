@@ -99,12 +99,22 @@ static int list_cb(const struct fat_dirent *e, void *ctx)
 
 static void err_json(const char *msg) { jn = 0; J("{\"ok\":false,\"error\":"); Js(msg); J("}\n"); }
 
-/* boot / system files in the root are never deleted from the web */
+/* boot / settings files and folders in the root are never deleted from the web; user data files in the
+ * root (recordings, pictures, videos, ...) are allowed by extension */
 static int protected_path(const char *p)
 {
     int slashes = 0;
-    for (const char *s = p; *s; s++) if (*s == '/') slashes++;
-    return slashes < 2;                                    /* "/X" = a file or folder in the root */
+    const char *dot = 0;
+    for (const char *s = p; *s; s++) { if (*s == '/') slashes++; if (*s == '.') dot = s; }
+    if (slashes >= 2) return 0;
+    if (!dot) return 1;
+    static const char *ok[] = { "WAV", "JPG", "JPEG", "PNG", "BMP", "GIF", "AVI", "MPG", "MP3", "BAS", "C", "BIN", "CSV", 0 };
+    for (int i = 0; ok[i]; i++) {
+        const char *a = dot + 1, *b = ok[i];
+        while (*a && *b && (*a & ~0x20) == *b) { a++; b++; }
+        if (!*a && !*b) return 0;
+    }
+    return 1;
 }
 
 /* core 0, from con_trygetc */
@@ -137,7 +147,7 @@ void files_poll(void)
             else fj.len = got;
         }
     } else if (fj.type == 3) {
-        if (protected_path(fj.path)) { fj.err = 403; err_json("files in the root are not deleted from the web (boot / settings files)"); }
+        if (protected_path(fj.path)) { fj.err = 403; err_json("this file in the root is protected (boot / settings); only pictures, sound, video, programs can be deleted there"); }
         else {
             struct fat_file f;
             int r = fat_open(fj.path, &f) ? -100 : fat_remove(fj.path);

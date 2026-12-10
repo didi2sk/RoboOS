@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.186**
+Current version: **0.187**
 
 ## Supported boards
 
@@ -573,6 +573,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.181: `broker debug on|off` prints every packet the built-in broker gets (raw bytes, packet type, subscribe filters, publish topic with the number of subscribers) to the console, for finding why a client (Node-RED) sees nothing.
 0.182: the built-in broker now also delivers a message back to the client that published it when that client is subscribed to the topic (MQTT 3.1.1 requires this). Node-RED uses ONE connection for its `mqtt in` and `mqtt out` nodes, so before this fix inject -> mqtt out -> mqtt in showed nothing (debug: "0 subscriber(s)").
 0.186: every web page has the same navigation bar at the top (Home, Status, Alarm, Lock, Camera, Door, Pins, Hue, PCA, Files, Terminal, Update; the page you are on is highlighted) - `src/navbar.h` is the one place to add a new page; the old ad-hoc Home / back links are gone (the /files, /alarm and /camera pages had none).
+0.187: the /files page can delete user files in the root of the card (recordings like MIC0001.WAV, pictures, video, sound, programs); boot / settings files and root folders stay protected, and the error text says so.
 
 0.185: `intercom rec` normalises the recording (removes the DC offset, scales the peak to ~80 %, at most x64 extra; recordings under 0.5 % are left alone as pure noise; `raw` as the last word turns it off) and the microphone gain goes up to 256 (was 64; the sample is now computed from the full 24 bits, so high gain keeps its precision). Owner: the first recording from the INMP441 was quiet - the microphone itself **works on the Pi 3B+**.
 
