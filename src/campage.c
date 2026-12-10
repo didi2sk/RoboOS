@@ -1,3 +1,4 @@
+#include "navbar.h"
 /* campage.c - the camera web page (0.104): GET /camera. Preview from /api/camera.jpg, settings with
  * sliders via POST /api/camera. API access: the browser login (users) or the token, kept in localStorage. */
 const char camera_page[] =
@@ -20,6 +21,7 @@ const char camera_page[] =
 "#tok{display:none;margin:8px 0}#tok input{width:60%}"
 "label{user-select:none}"
 "</style></head><body>"
+NAVBAR
 "<h1>RoboOS camera</h1>"
 "<div id=\"tok\">API token: <input id=\"tk\" type=\"password\"> <button onclick=\"setTok()\">OK</button></div>"
 "<div id=\"wrap\"><div id=\"pv\"><img id=\"im\" alt=\"\">"

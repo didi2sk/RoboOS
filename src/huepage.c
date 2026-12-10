@@ -1,3 +1,4 @@
+#include "navbar.h"
 /* huepage.c - the Alexa / Hue settings page (0.162): GET /hue. GENERATED from hue.html (one quoted line per HTML line).
  * GET/POST /api/hue (admin token). */
 const char hue_page[] =
@@ -16,8 +17,9 @@ const char hue_page[] =
 "#msg{min-height:1.4em;color:#ffcc55}\n"
 ".warn{color:#ffcc55;font-size:.9em}\n"
 "</style></head><body>\n"
+NAVBAR
 "<h1>Alexa lights (Philips Hue emulation)</h1>\n"
-"<div class=\"dim\"><a href=\"/\" style=\"color:#7ab\">&larr; RoboOS</a> &middot; token: <input id=\"tk\" type=\"password\" size=\"12\" placeholder=\"API token\"> <button onclick=\"setTok()\">OK</button></div>\n"
+"<div class=\"dim\">token: <input id=\"tk\" type=\"password\" size=\"12\" placeholder=\"API token\"> <button onclick=\"setTok()\">OK</button></div>\n"
 "<div id=\"msg\"></div>\n"
 "<div class=\"card\">\n"
 "<div class=\"row\"><label><input type=\"checkbox\" id=\"en\" onchange=\"save()\"> Hue emulation on</label>\n"

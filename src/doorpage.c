@@ -1,3 +1,4 @@
+#include "navbar.h"
 /* doorpage.c - the door intercom page (0.148): GET /door. GENERATED from door.html (one quoted line per HTML line).
  * Camera picture from /api/camera.jpg, Listen = /api/door/audio polled every 0.2 s (u-law 16 kHz, Web Audio),
  * Hold to talk = the browser microphone (https only), resampled to 16 kHz u-law, POST /api/door/speak (base64). */
@@ -20,6 +21,7 @@ const char door_page[] =
 "#tok{display:none;margin:8px 0}#tok input{width:60%}\n"
 "a{color:#7cf}\n"
 "</style></head><body>\n"
+NAVBAR
 "<h1>RoboOS door</h1>\n"
 "<div id=\"tok\">API token: <input id=\"tk\" type=\"password\"> <button onclick=\"setTok()\" style=\"flex:none;padding:6px 10px\">OK</button></div>\n"
 "<img id=\"im\" alt=\"\">\n"
@@ -27,7 +29,7 @@ const char door_page[] =
 "<div>Door microphone</div><div class=\"meter\"><div id=\"mm\"></div></div>\n"
 "<div id=\"st\">-</div><div id=\"msg\"></div>\n"
 "<div style=\"font-size:.85em;color:#789;max-width:720px\">While you hold the talk button the door sound is muted (no echo). The microphone of this device needs <b>https://</b>.\n"
-"Settings on the board: <code>intercom</code>. <a href=\"/\">Home</a></div>\n"
+"Settings on the board: <code>intercom</code>.</div>\n"
 "<script>\n"
 "let tok=localStorage.getItem('roboos_token')||'',ctx=null,pos=0,nextT=0,listening=false,talking=false,camOn=true;\n"
 "const $=id=>document.getElementById(id);\n"

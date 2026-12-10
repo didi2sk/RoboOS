@@ -1,3 +1,4 @@
+#include "navbar.h"
 /* filespage.c - the file manager web page (0.117): GET /files (and /microscope = opens /CAM). Lists a folder
  * of the card, opens folders, views / downloads files, deletes one or the ticked ones. Same login / token
  * as the /camera page (localStorage "roboos_token"). */
@@ -15,6 +16,7 @@ const char files_page[] =
 "#tok{display:none;margin:8px 0}#tok input{width:60%}"
 ".dir{cursor:pointer;color:#ffd77a}"
 "</style></head><body>"
+NAVBAR
 "<h1>RoboOS files</h1>"
 "<div id=\"tok\">API token: <input id=\"tk\" type=\"password\"> <button onclick=\"setTok()\">OK</button></div>"
 "<div>folder <span id=\"path\"></span> &nbsp; <button onclick=\"up()\">up</button> <button onclick=\"load()\">refresh</button> "

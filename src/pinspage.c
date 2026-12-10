@@ -1,3 +1,4 @@
+#include "navbar.h"
 /* pinspage.c - the pins page (0.154, PWM slider 0.155): GET /pins. GENERATED from pins.html (one quoted line per HTML line).
  * GET /api/pins every 1 s (the 40-pin header: mode, level, pull, who uses it, label, pwm), POST /api/pins changes a pin. */
 const char pins_page[] =
@@ -32,6 +33,7 @@ const char pins_page[] =
 ".lg span{display:inline-block;margin-right:12px;font-size:.82em}.lg i{display:inline-block;width:12px;height:12px;border-radius:6px;margin-right:4px;vertical-align:-1px}\n"
 "@media(max-width:760px){#hdr{grid-template-columns:1fr}.pin.r{flex-direction:row;text-align:left}}\n"
 "</style></head><body>\n"
+NAVBAR
 "<h1>RoboOS pins <span class=\"small\" id=\"board\"></span></h1>\n"
 "<div id=\"tok\">API token: <input id=\"tk\" type=\"password\"> <button onclick=\"setTok()\">OK</button></div>\n"
 "<div class=\"card row\"><span class=\"small\">Board on the header:</span>\n"
@@ -53,7 +55,7 @@ const char pins_page[] =
 "<label class=\"small\"><input id=\"e_k\" type=\"checkbox\" onchange=\"set({keep:this.checked})\"> set it like this after every boot</label>\n"
 "<button onclick=\"cur=-1;draw()\">Close</button></div></div>\n"
 "<p class=\"small\">Click a pin to change it. Outputs have a quick switch. GPIO12, 13, 18 and 19 can do hardware PWM (a slider appears; on the IoT shield GPIO12 = OUT3). A pin that RoboOS uses (alarm, lock, keypad ...) asks before it is changed.\n"
-"Pins 1-40 as on the board: pin 1 is next to the SD card end, odd pins are the inner row. <a href=\"/\">home</a></p>\n"
+"Pins 1-40 as on the board: pin 1 is next to the SD card end, odd pins are the inner row.</p>\n"
 "<script>\n"
 "const $=i=>document.getElementById(i);\n"
 "let tok=localStorage.getItem('roboos_token')||'',P=null,cur=-1;\n"

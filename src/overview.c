@@ -2,6 +2,7 @@
  * built from the small state functions every module already has (no new state, nothing is changed here).
  * Called on core 1 from ip.c http_try; every function used here is safe to call from core 1. */
 #include "kernel.h"
+#include "navbar.h"
 
 static char *bp; static int bmax, bn;
 static void B(const char *s) { while (*s && bn < bmax - 1) bp[bn++] = *s++; bp[bn] = 0; }
@@ -133,12 +134,12 @@ int status_page(char *dst, int max)
       "tr.h th{background:#1c2632;color:#9cf;font-size:.8em;text-transform:uppercase;letter-spacing:.06em}"
       ".p{display:inline-block;min-width:52px;text-align:center;border-radius:12px;padding:2px 8px;font-size:.78em;font-weight:700}"
       ".on{background:#134d2a;color:#7dffa8}.of{background:#2a323b;color:#8a95a0}.wn{background:#5a3a0c;color:#ffc060}"
-      "</style></head><body><div class=\"w\"><h1>What is switched on &middot; "); Be(net_name());
+      "</style></head><body>" NAVBAR "<div class=\"w\"><h1>What is switched on &middot; "); Be(net_name());
     B("</h1><p class=\"sub\">"); Be(board_name()); B(" &middot; version "); Be(os_version()); B(" &middot; <b>");
     num(t, sizeof(t), (u32)n_on); B(t); B(" on</b>, ");
     num(t, sizeof(t), (u32)n_off); B(t); B(" off");
     if (n_warn) { B(", <b style=\"color:#ffc060\">"); num(t, sizeof(t), (u32)n_warn); B(t); B(" to check</b>"); }
-    B(" &middot; refreshes every 5 s &middot; <a href=\"/\">home</a></p><div id=\"m\"></div><table>");
+    B(" &middot; refreshes every 5 s</p><div id=\"m\"></div><table>");
     for (int i = 0; i < rn && bn < max - 80; i++) bp[bn++] = rows[i];
     bp[bn] = 0;
     B("</table></div><script>const m=document.getElementById('m');try{m.textContent=sessionStorage.getItem('sw')||'';sessionStorage.removeItem('sw')}catch(e){}\n"
