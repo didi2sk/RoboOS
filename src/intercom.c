@@ -195,8 +195,7 @@ static void hw_stop(void)
 
 static int mic_sample(u32 w)                   /* a 24-bit slot word -> 16 bit with the gain */
 {
-    int s = (int)(w << 8) >> 16;               /* sign-extend bits 23..0, keep the top 16 */
-    s *= gain;
+    int s = ((int)(w << 8) >> 8) * gain >> 8;  /* sign-extend the 24 bits, gain in 1/256 steps of the 16-bit value */
     if (s > 32767) s = 32767; else if (s < -32768) s = -32768;
     return s;
 }
@@ -369,7 +368,7 @@ void intercom_prepare(void)
             *v++ = 0; u64 num;
             if (!strcmp(l, "state")) enabled = !strcmp(v, "on");
             else if (!strcmp(l, "volume") && parse_num(v, &num) && num <= 100) volume = (int)num;
-            else if (!strcmp(l, "gain") && parse_num(v, &num) && num >= 1 && num <= 64) gain = (int)num;
+            else if (!strcmp(l, "gain") && parse_num(v, &num) && num >= 1 && num <= 256) gain = (int)num;
         }
         l = e ? e + 1 : 0;
     }
@@ -404,10 +403,11 @@ static void put32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)
 static void intercom_rec(int argc, char **argv)
 {
     if (!enabled) { kprintf("first 'intercom on'\n"); return; }
-    u64 secs = 10; const char *name = 0;
+    u64 secs = 10; const char *name = 0; int raw = 0;
     for (int i = 2; i < argc; i++) {
         u64 v;
-        if (parse_num(argv[i], &v)) secs = v; else name = argv[i];
+        if (!strcmp(argv[i], "raw")) raw = 1;
+        else if (parse_num(argv[i], &v)) secs = v; else name = argv[i];
     }
     if (secs < 1 || secs > 300) { kprintf("seconds 1-300\n"); return; }
     char path[100];
@@ -428,7 +428,7 @@ static void intercom_rec(int argc, char **argv)
     if (!running) { kprintf("the intercom did not start\n"); return; }
     u8 *buf = UPLOAD_BUF;
     u32 total = (u32)secs * RATE, got = 0, lost = 0;
-    int peak = 0; u64 sum = 0;
+    int peak = 0; u64 sum = 0; long long dcsum = 0;
     kprintf("recording %u s (gain x%d), any key stops...\n", (u32)secs, gain);
     io_lock(); intercom_poll1(); u64 pos = rx_total; io_unlock();
     u64 t0 = timer_us(), shown = 0;
@@ -443,7 +443,7 @@ static void intercom_rec(int argc, char **argv)
             int s = mic_sample(RXR[pos % RXN]);
             u8 *o = buf + 44 + (u64)got * 2;
             o[0] = (u8)s; o[1] = (u8)(s >> 8);
-            int a = s < 0 ? -s : s; if (a > peak) peak = a; sum += (u32)a;
+            int a = s < 0 ? -s : s; if (a > peak) peak = a; sum += (u32)a; dcsum += s;
             pos++; avail--; got++;
         }
         io_unlock();
@@ -456,13 +456,37 @@ static void intercom_rec(int argc, char **argv)
     kprintf("\n");
     if (!got) { kprintf("nothing recorded\n"); return; }
     u32 bytes = got * 2;
+    int normed = 0, fac = 256;
+    if (!raw) {                                        /* 0.185: remove the DC offset, then scale the peak to ~80 % */
+        int dc = (int)(dcsum / (long long)got), pk = 0;
+        for (u32 i = 0; i < got; i++) {
+            u8 *o = buf + 44 + (u64)i * 2;
+            int v = (short)(o[0] | o[1] << 8) - dc;
+            int a = v < 0 ? -v : v; if (a > pk) pk = a;
+        }
+        if (pk >= 160) {                               /* 0.5 % of full scale: below that it is only noise, leave it */
+            fac = (int)(26000LL * 256 / pk);
+            if (fac > 64 * 256) fac = 64 * 256;        /* never more than x64 on top of the gain */
+        } else fac = 256;
+        if (pk >= 160 || dc) {
+            peak = 0; sum = 0;
+            for (u32 i = 0; i < got; i++) {
+                u8 *o = buf + 44 + (u64)i * 2;
+                int v = ((short)(o[0] | o[1] << 8) - dc) * fac / 256;
+                if (v > 32767) v = 32767; else if (v < -32768) v = -32768;
+                o[0] = (u8)v; o[1] = (u8)(v >> 8);
+                int a = v < 0 ? -v : v; if (a > peak) peak = a; sum += (u32)a;
+            }
+            normed = fac > 256;
+        }
+    }
     memcpy(buf, "RIFF", 4); put32(buf + 4, 36 + bytes); memcpy(buf + 8, "WAVEfmt ", 8);
     put32(buf + 16, 16); buf[20] = 1; buf[21] = 0; buf[22] = 1; buf[23] = 0;       /* PCM, mono */
     put32(buf + 24, RATE); put32(buf + 28, RATE * 2); buf[32] = 2; buf[33] = 0; buf[34] = 16; buf[35] = 0;
     memcpy(buf + 36, "data", 4); put32(buf + 40, bytes);
     if (fat_write_file(path, buf, 44 + bytes)) { kprintf("write failed: %s\n", path); return; }
-    kprintf("saved %s: %u.%u s, %u KB, peak %d %%, average %d %%%s\n", path, got / RATE, got % RATE * 10 / RATE, (44 + bytes) / 1024,
-            peak * 100 / 32768, (int)(sum / got) * 100 / 32768, lost ? " (some samples lost)" : "");
+    kprintf("saved %s: %u.%u s, %u KB, peak %d %%, average %d %%%s%s\n", path, got / RATE, got % RATE * 10 / RATE, (44 + bytes) / 1024,
+            peak * 100 / 32768, (int)(sum / got) * 100 / 32768, normed ? " (normalised)" : "", lost ? " (some samples lost)" : "");
     if (peak < 200) kprintf("(the recording is silent - check SD / SCK / WS wiring and L/R to GND)\n");
 }
 
@@ -472,7 +496,7 @@ void intercom_cmd(int argc, char **argv)
     int changed = 0;
     if (argc > 1 && (!strcmp(argv[1], "on") || !strcmp(argv[1], "off"))) { enabled = argv[1][1] == 'n'; changed = 1; if (!enabled) want_until = 0; }
     else if (argc > 2 && !strcmp(argv[1], "volume")) { u64 v; if (parse_num(argv[2], &v) && v <= 100) { volume = (int)v; changed = 1; } }
-    else if (argc > 2 && !strcmp(argv[1], "gain")) { u64 v; if (parse_num(argv[2], &v) && v >= 1 && v <= 64) { gain = (int)v; changed = 1; } }
+    else if (argc > 2 && !strcmp(argv[1], "gain")) { u64 v; if (parse_num(argv[2], &v) && v >= 1 && v <= 256) { gain = (int)v; changed = 1; } }
     else if (argc > 2 && !strcmp(argv[1], "test")) {
         int t = !strcmp(argv[2], "on");
         if (running) { io_lock(); hw_stop(); io_unlock(); }
@@ -510,7 +534,7 @@ void intercom_cmd(int argc, char **argv)
         intercom_rec(argc, argv);
         return;
     } else if (argc > 1) {
-        kprintf("usage: intercom [on|off | volume 0-100 | gain 1-64 | beep | mic | rec [seconds] [file.wav] | test on|off]\n");
+        kprintf("usage: intercom [on|off | volume 0-100 | gain 1-256 | beep | mic | rec [seconds] [file.wav] [raw] | test on|off]\n");
         return;
     }
     if (changed) save();

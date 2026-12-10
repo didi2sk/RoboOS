@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.184**
+Aktuálna verzia: **0.185**
 
 ## Podporované dosky
 
@@ -568,6 +568,8 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.180: vstavaný broker prijíma QoS 2 (PUBREC, PUBREL -> PUBCOMP, doručí sa ako QoS 0) - nody mqtt v Node-RED ho používajú štandardne a broker ich odpájal. QEMU: mosquitto_pub -q 2 doručené.
 0.181: `broker debug on|off` vypisuje do konzoly každý paket vstavaného brokera (surové bajty, typ paketu, filtre odberu, topic publikácie s počtom odberateľov) - na hľadanie, prečo klient (Node-RED) nič nevidí.
 0.182: vstavaný broker teraz doručí správu aj späť klientovi, ktorý ju publikoval, ak odoberá ten istý topic (vyžaduje to MQTT 3.1.1). Node-RED používa JEDNO spojenie pre uzly `mqtt in` aj `mqtt out`, takže inject -> mqtt out -> mqtt in predtým nič nezobrazil (debug: "0 subscriber(s)").
+0.185: `intercom rec` normalizuje nahrávku (odstráni DC offset, špičku zosilní na ~80 %, najviac ×64 navyše; nahrávky pod 0,5 % ostanú nedotknuté, je to len šum; `raw` ako posledné slovo normalizáciu vypne) a zisk mikrofónu ide až do 256 (bolo 64; vzorka sa počíta z plných 24 bitov, takže vysoký zisk nestráca presnosť). Majiteľ: prvá nahrávka z INMP441 bola tichá - mikrofón samotný **funguje na Pi 3B+**.
+
 0.184: `intercom rec [sekundy] [súbor.wav]` nahrá mikrofón (INMP441) do WAV 16 kHz mono 16-bit na kartu (predvolene 10 s, max 300 s, ľubovoľná klávesa zastaví; automatický názov `/MIC0001.WAV`...); ukáže špičkovú / priemernú hladinu a upozorní, keď je nahrávka tichá. Overené v QEMU s `intercom test on` (3,0 s, 440 Hz, fsck čistý); **na hardvéri neskúšané**. Lokálny gong zvončeka sa dá vypnúť už teraz príkazom `doorbell sound off`.
 
 0.183: `sound volume N` sa ukladá do `/SOUND.TXT` (druhý riadok `volume N`) a platí aj po reštarte; `sound test` pri `sound out i2s` teraz testuje I2S DAC (tón + prúd cez DMA, registre PCM / GPIO / DMA) namiesto jacku; `model` modemu je riadok `Model:` z `ATI` (bolo `Manufacturer: INCORPORATED`); vstavaný broker zabudne retained správy pod `<base>/`, keď sa `<base>/status` zmení na `offline` (last will alebo obyčajný publish), takže vypnutá doska už neukazuje starý stav modemu / GPS. **I2S MAX98357A funguje na Pi 3B+** (majiteľ, tón z `beep`).
@@ -1575,7 +1577,7 @@ hodinové vodiče:
 intercom on                  stránka /door + dlaždica na hlavnej stránke (uložené v /INTERCOM.TXT)
 intercom beep                1 s tónu 1 kHz z reproduktora (skúška zapojenia)
 intercom mic                 živá úroveň mikrofónu (skúška zapojenia; hovor doň)
-intercom rec [s] [súbor.wav] nahrá mikrofón do WAV na karte (predvolene 10 s)
+intercom rec [s] [súbor.wav] [raw] nahrá mikrofón do WAV na karte (predvolene 10 s, normalizované, ak nie je raw)
 intercom volume 80           hlasitosť reproduktora 0-100 %
 intercom gain 4              zosilnenie mikrofónu x1-64
 intercom                     stav, zapojenie, úrovne, kolízie
