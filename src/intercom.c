@@ -397,6 +397,75 @@ static void bar(int pct)
     kprintf("] %3d %%", pct);
 }
 
+/* 0.184 `intercom rec [seconds] [file]`: the microphone into a 16 kHz mono 16-bit WAV on the card (default 10 s,
+ * max 300 s; the samples are kept in RAM at UPLOAD_BUF and written at the end - card writes are slow) */
+static void put32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
+
+static void intercom_rec(int argc, char **argv)
+{
+    if (!enabled) { kprintf("first 'intercom on'\n"); return; }
+    u64 secs = 10; const char *name = 0;
+    for (int i = 2; i < argc; i++) {
+        u64 v;
+        if (parse_num(argv[i], &v)) secs = v; else name = argv[i];
+    }
+    if (secs < 1 || secs > 300) { kprintf("seconds 1-300\n"); return; }
+    char path[100];
+    if (!fat_mounted()) { kprintf("no SD card\n"); return; }
+    if (name) {
+        if (path_abs(name, path, sizeof(path))) { kprintf("bad file name\n"); return; }
+    } else {
+        struct fat_file f; int n = 1;
+        for (; n < 10000; n++) {
+            char *q = path; const char *a = "/MIC"; while (*a) *q++ = *a++;
+            *q++ = (char)('0' + n / 1000 % 10); *q++ = (char)('0' + n / 100 % 10); *q++ = (char)('0' + n / 10 % 10); *q++ = (char)('0' + n % 10);
+            a = ".WAV"; while (*a) *q++ = *a++; *q = 0;
+            if (fat_open(path, &f)) break;
+        }
+    }
+    touch(0);
+    intercom_poll(); poll_at = 0; intercom_poll();
+    if (!running) { kprintf("the intercom did not start\n"); return; }
+    u8 *buf = UPLOAD_BUF;
+    u32 total = (u32)secs * RATE, got = 0, lost = 0;
+    int peak = 0; u64 sum = 0;
+    kprintf("recording %u s (gain x%d), any key stops...\n", (u32)secs, gain);
+    io_lock(); intercom_poll1(); u64 pos = rx_total; io_unlock();
+    u64 t0 = timer_us(), shown = 0;
+    while (got < total) {
+        touch(0);
+        if (con_break() || con_trygetc() >= 0) break;
+        io_lock();
+        intercom_poll1();
+        u64 avail = rx_total - pos;
+        if (avail > RXN - 800) { u64 skip = avail - (RXN - 800); pos += skip; lost += (u32)skip; avail -= skip; }
+        while (avail && got < total) {
+            int s = mic_sample(RXR[pos % RXN]);
+            u8 *o = buf + 44 + (u64)got * 2;
+            o[0] = (u8)s; o[1] = (u8)(s >> 8);
+            int a = s < 0 ? -s : s; if (a > peak) peak = a; sum += (u32)a;
+            pos++; avail--; got++;
+        }
+        io_unlock();
+        u64 el = (timer_us() - t0) / 1000000;
+        if (el != shown) { shown = el; kprintf("\r  %u s  level %3d %%", (u32)el, mic_peak_hold * 100 / 32768); }
+        u64 t = timer_us() + 20000;
+        while (timer_us() < t) intercom_poll();
+    }
+    want_until = 0;                                    /* the hardware stops by itself */
+    kprintf("\n");
+    if (!got) { kprintf("nothing recorded\n"); return; }
+    u32 bytes = got * 2;
+    memcpy(buf, "RIFF", 4); put32(buf + 4, 36 + bytes); memcpy(buf + 8, "WAVEfmt ", 8);
+    put32(buf + 16, 16); buf[20] = 1; buf[21] = 0; buf[22] = 1; buf[23] = 0;       /* PCM, mono */
+    put32(buf + 24, RATE); put32(buf + 28, RATE * 2); buf[32] = 2; buf[33] = 0; buf[34] = 16; buf[35] = 0;
+    memcpy(buf + 36, "data", 4); put32(buf + 40, bytes);
+    if (fat_write_file(path, buf, 44 + bytes)) { kprintf("write failed: %s\n", path); return; }
+    kprintf("saved %s: %u.%u s, %u KB, peak %d %%, average %d %%%s\n", path, got / RATE, got % RATE * 10 / RATE, (44 + bytes) / 1024,
+            peak * 100 / 32768, (int)(sum / got) * 100 / 32768, lost ? " (some samples lost)" : "");
+    if (peak < 200) kprintf("(the recording is silent - check SD / SCK / WS wiring and L/R to GND)\n");
+}
+
 void intercom_cmd(int argc, char **argv)
 {
     if (!loaded) intercom_prepare();
@@ -437,8 +506,11 @@ void intercom_cmd(int argc, char **argv)
         }
         kprintf("\n");
         return;
+    } else if (argc > 1 && !strcmp(argv[1], "rec")) {
+        intercom_rec(argc, argv);
+        return;
     } else if (argc > 1) {
-        kprintf("usage: intercom [on|off | volume 0-100 | gain 1-64 | beep | mic | test on|off]\n");
+        kprintf("usage: intercom [on|off | volume 0-100 | gain 1-64 | beep | mic | rec [seconds] [file.wav] | test on|off]\n");
         return;
     }
     if (changed) save();
