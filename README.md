@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.183**
+Current version: **0.184**
 
 ## Supported boards
 
@@ -572,6 +572,8 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.180: the built-in broker accepts QoS 2 (PUBREC, PUBREL -> PUBCOMP, delivered as QoS 0) - Node-RED mqtt nodes use it by default and were disconnected before. QEMU: mosquitto_pub -q 2 delivered.
 0.181: `broker debug on|off` prints every packet the built-in broker gets (raw bytes, packet type, subscribe filters, publish topic with the number of subscribers) to the console, for finding why a client (Node-RED) sees nothing.
 0.182: the built-in broker now also delivers a message back to the client that published it when that client is subscribed to the topic (MQTT 3.1.1 requires this). Node-RED uses ONE connection for its `mqtt in` and `mqtt out` nodes, so before this fix inject -> mqtt out -> mqtt in showed nothing (debug: "0 subscriber(s)").
+0.184: `intercom rec [seconds] [file.wav]` records the microphone (INMP441) into a 16 kHz mono 16-bit WAV on the card (default 10 s, max 300 s, any key stops; auto name `/MIC0001.WAV`...); it shows the peak / average level and warns when the recording is silent. Checked in QEMU with `intercom test on` (3.0 s, 440 Hz, fsck clean); **untested on hardware**. A local doorbell gong can already be switched off with `doorbell sound off`.
+
 0.183: `sound volume N` is kept in `/SOUND.TXT` (second line `volume N`) and stays after a reboot; `sound test` with `sound out i2s` now tests the I2S DAC (tone + a DMA stream, PCM / GPIO / DMA registers) instead of the jack; the modem `model` is the `Model:` line of `ATI` (was `Manufacturer: INCORPORATED`); the built-in broker forgets the retained messages under `<base>/` when `<base>/status` becomes `offline` (the last will or a plain publish), so a switched-off board no longer shows an old modem / GPS state. **I2S MAX98357A works on the Pi 3B+** (owner, tone from `beep`).
 0.175: a modem that does not answer at start-up may still be in PPP data mode (the board was rebooted or updated during a data call - the modem then ignores AT commands and its LED keeps blinking). The probe now does the escape (1.1 s silence, `+++`, 1.1 s, `ATH`) at 9600, at 115200 and at the saved data speed before it gives up. Test: `STUCK=1 tools/qemu_modem_test.py kernel8.img sd.img` (fake modem stuck until `+++`).
 0.174: the modem asks for its network registration every 4 s (not every 30 s) until it is registered, so after a restart the first data call / SMS no longer waits up to 30 s for the next status check.
@@ -1587,6 +1589,7 @@ clock lines:
 intercom on                  the page /door + the card on the home page (saved in /INTERCOM.TXT)
 intercom beep                1 s of 1 kHz on the speaker (wiring test)
 intercom mic                 live microphone level (wiring test; speak into it)
+intercom rec [s] [file.wav]  record the microphone into a WAV on the card (default 10 s)
 intercom volume 80           speaker volume 0-100 %
 intercom gain 4              microphone gain x1-64
 intercom                     state, wiring, levels, conflicts
