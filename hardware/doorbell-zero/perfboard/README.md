@@ -10,3 +10,10 @@
 - Put a 470 uF cap across the amp Vin/GND; for a loud 4 ohm speaker use a separate 5 V supply (common GND).
 - Mic position in the drawing is estimated from a photo.
 The two-layer PCB version can reuse this exact outline and net list.
+
+## v2 (`perfboard2.png`, `gen_perf2.py`)
+Wires drawn as lanes (left of the mic/amp), a short channel row and stubs; the order is found by a random search.
+Big arcade button = 2 pads (GPIO22 + GND) in the lower area, the button itself sits in the box lid.
+Button / LED pins moved to GPIO22 / GPIO27 / GPIO4 so their wires stay short - set them in the doorbell settings.
+GND is one wire along the edges (pin 6 -> bottom row -> right edge -> mic GND, amp GND).
+Remaining crossings are all in the narrow channel between mic and amp pins (shared I2S buses); wires are insulated.
