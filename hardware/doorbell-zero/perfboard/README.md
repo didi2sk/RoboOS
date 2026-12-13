@@ -17,3 +17,8 @@ Big arcade button = 2 pads (GPIO22 + GND) in the lower area, the button itself s
 Button / LED pins moved to GPIO22 / GPIO27 / GPIO4 so their wires stay short - set them in the doorbell settings.
 GND is one wire along the edges (pin 6 -> bottom row -> right edge -> mic GND, amp GND).
 Remaining crossings are all in the narrow channel between mic and amp pins (shared I2S buses); wires are insulated.
+
+## v3 (`perfboard3A.png` / `perfboard3B.png`, `gen_perf3.py A|B`)
+Real INMP441 pinout from the owner's photo: two rows of 3 pins, 3 holes apart. One row = SD VDD GND, the other = SCK WS L/R.
+Variant A: top row SD VDD GND (left to right), bottom row SCK WS L/R. Variant B = the module turned by 180 degrees.
+Pick the variant whose top row matches the mounted module.
