@@ -89,6 +89,10 @@ int  modem_mqtt_next(char *sub, int smax, char *pl, int pmax, int *retain);   /*
 int  modem_sms_json(char *o, int max);                                        /* 0.188 inbox */
 const char *modem_sms_action(const char *cmd, const char *to, const char *text, long id);   /* send read delete clear */
 extern const char sms_page[];
+extern const char modem_page[];
+int  modem_web_json(char *o, int max);                                       /* 0.189 /api/modem */
+const char *modem_web_action(const char *cmd, const char *a1, const char *a2, const char *a3, long n);
+const char *link_lte_close_why(void);
 void modem_mqtt_cmd(const char *what, const char *p, int pl);                /* sms call hangup answer at */
 int  modem_mqtt_on(void);
 void modem_mqtt_resend(void);

@@ -720,7 +720,7 @@ static int build_home(char *dst, int max)
     card("/alarm", "Alarm", "state, arm / disarm, zones, keypad and cards, settings");
     card("/lock", "Door access", "open the door, users with codes and cards, who came and when");
     card("/pins", "Pins", "the 40-pin header: what every pin does, who uses it, switch outputs");
-    { char mb[160]; if (modem_info(mb, sizeof(mb))) card("/sms", "SMS", "texts received by the modem, send a text"); }
+    { char mb[160]; if (modem_info(mb, sizeof(mb))) card("/sms", "SMS", "texts received by the modem, send a text"); card("/modem", "Modem", "allowed numbers, test call, LTE data"); }
     card("/pca", "Servos / PWM", "PCA9685 board: 16 channels, servo angles and LED dimming");
     card("/hue", "Alexa lights", "Philips Hue emulation: outputs and dimmers as lights for Alexa");
     card("/camera", "Camera", "live picture, photo, exposure, colours, IR light");
@@ -1185,6 +1185,10 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
     } else if (!strcmp(path, "/lock")) {                 /* 0.153: door access page */
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                      lock_page, (u32)strlen(lock_page));
+        return 3;
+    } else if (!strcmp(path, "/modem")) {                /* 0.189: modem: numbers, test call, LTE data */
+        stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                     modem_page, (u32)strlen(modem_page));
         return 3;
     } else if (!strcmp(path, "/sms")) {                  /* 0.188: SMS inbox + send (the modem) */
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",

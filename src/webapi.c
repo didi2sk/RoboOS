@@ -768,6 +768,36 @@ logged_in:;
         put("{\"ok\":"); put(e ? "false" : "true"); put(",\"message\":"); put_str(e ? e : ""); put("}\n");
         return olen;
     }
+    if (!strcmp(path, "/api/modem")) {                    /* 0.189: allowed numbers, test call, LTE data (modem.c) - admin only */
+        if (role < 2) return fail(403, "the modem page needs an admin (token or admin user)");
+        if (get) {
+            head(200);
+            olen += modem_web_json(out + olen, omax - olen);
+            return olen;
+        }
+        if (!post) return fail(405, "use GET or POST");
+        char key[12], cmd[16] = "", a1[44] = "", a2[28] = "", a3[28] = "", sv[48];
+        long n = 0, nv = 0;
+        jp = body; jend = body + blen; jerr = 0;
+        if (!eat('{')) return fail(400, "expected {\"cmd\":\"number_add\",\"number\":\"+421...\"}");
+        if (peek() != '}') do {
+            if (value(&n, key, sizeof(key)) != J_STR) return fail(400, jerr ? jerr : "expected a key");
+            if (!eat(':')) return fail(400, "expected ':'");
+            int k = value(&n, sv, sizeof(sv));
+            if (k == J_NONE) return fail(400, jerr);
+            if (!strcmp(key, "cmd") && k == J_STR) scopy(cmd, sv, sizeof(cmd));
+            else if ((!strcmp(key, "number") || !strcmp(key, "key") || !strcmp(key, "apn") || !strcmp(key, "mode")) && k == J_STR) scopy(a1, sv, sizeof(a1));
+            else if (!strcmp(key, "user") && k == J_STR) scopy(a2, sv, sizeof(a2));
+            else if (!strcmp(key, "pass") && k == J_STR) scopy(a3, sv, sizeof(a3));
+            else if ((!strcmp(key, "answer") || !strcmp(key, "on")) && (k == J_NUM || k == J_TRUE || k == J_FALSE)) nv = k == J_NUM ? n : k == J_TRUE;
+            else return fail(400, "keys: cmd, number, answer, key, on, apn, user, pass, mode");
+        } while (eat(','));
+        if (!eat('}')) return fail(400, "expected ',' or '}'");
+        const char *e = modem_web_action(cmd, a1, a2, a3, nv);
+        head(e ? 400 : 200);
+        put("{\"ok\":"); put(e ? "false" : "true"); put(",\"message\":"); put_str(e ? e : "queued"); put("}\n");
+        return olen;
+    }
     if (!strcmp(path, "/api/sms")) {                      /* 0.188: the modem's SMS inbox (admin only: private texts) */
         if (role < 2) return fail(403, "the SMS inbox needs an admin (token or admin user)");
         if (get) {
