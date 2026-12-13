@@ -86,6 +86,9 @@ int  modem_gps_json(char *o, int max);
 int  modem_gps_mqtt_next(char *sub, int smax, char *pl, int pmax, int *retain);
 void modem_gps_resend(void);
 int  modem_mqtt_next(char *sub, int smax, char *pl, int pmax, int *retain);   /* 0.164 core 1: events (sms, call, status, at) */
+int  modem_sms_json(char *o, int max);                                        /* 0.188 inbox */
+const char *modem_sms_action(const char *cmd, const char *to, const char *text, long id);   /* send read delete clear */
+extern const char sms_page[];
 void modem_mqtt_cmd(const char *what, const char *p, int pl);                /* sms call hangup answer at */
 int  modem_mqtt_on(void);
 void modem_mqtt_resend(void);

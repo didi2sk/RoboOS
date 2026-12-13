@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.187**
+Aktuálna verzia: **0.188**
 
 ## Podporované dosky
 
@@ -570,6 +570,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.182: vstavaný broker teraz doručí správu aj späť klientovi, ktorý ju publikoval, ak odoberá ten istý topic (vyžaduje to MQTT 3.1.1). Node-RED používa JEDNO spojenie pre uzly `mqtt in` aj `mqtt out`, takže inject -> mqtt out -> mqtt in predtým nič nezobrazil (debug: "0 subscriber(s)").
 0.186: každá webová stránka má hore rovnakú navigačnú lištu (Home, Status, Alarm, Lock, Camera, Door, Pins, Hue, PCA, Files, Terminal, Update; stránka, na ktorej si, je zvýraznená) - `src/navbar.h` je jediné miesto, kam pridať novú stránku; staré samostatné odkazy Home / back zmizli (stránky /files, /alarm a /camera žiadny nemali).
 0.187: stránka /files vie mazať používateľské súbory v koreni karty (nahrávky ako MIC0001.WAV, obrázky, video, zvuk, programy); boot / nastavovacie súbory a priečinky v koreni ostávajú chránené a chybová hláška to hovorí.
+0.188: SMS schránka - každá SMS, ktorú modem prijme (aj od cudzích čísel, tie sa stále neposlúchajú), a každá SMS poslaná z webu / shellu sa ukladá (24, v /SMS.LOG); nová stránka `/sms` (čítanie, odpoveď, odoslanie, mazanie, označenie ako prečítané; len admin, text sa zobrazuje ako čistý text) + `GET/POST /api/sms` + `modem inbox`; SMS príkazy aj po slovensky (`ZAPNI ALARM 1234`, `ZAPNI DOMA 1234`, `VYPNI ALARM 1234`, `STAV`); každý príkaz a odpoveď dosky ide do MQTT `<base>/modem/sms/command` (kód zamaskovaný), každá prijatá SMS do `<base>/modem/sms` ako doteraz a odpoveďová SMS sa ukladá aj do schránky.
 
 0.185: `intercom rec` normalizuje nahrávku (odstráni DC offset, špičku zosilní na ~80 %, najviac ×64 navyše; nahrávky pod 0,5 % ostanú nedotknuté, je to len šum; `raw` ako posledné slovo normalizáciu vypne) a zisk mikrofónu ide až do 256 (bolo 64; vzorka sa počíta z plných 24 bitov, takže vysoký zisk nestráca presnosť). Majiteľ: prvá nahrávka z INMP441 bola tichá - mikrofón samotný **funguje na Pi 3B+**.
 

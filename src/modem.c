@@ -137,7 +137,7 @@ static int busy, phase;                                   /* phase: J_SMS 1 = wa
 static u64 deadline;
 static char rbuf[4][140];                                 /* lines collected for the current job */
 static int rn;
-static char rd_from[24];
+static char rd_from[24], rd_when[24];
 
 /* calls in an alarm */
 static int call_idx = -1;
@@ -158,9 +158,11 @@ static int digits_tail_same(const char *a, const char *b)   /* the last 9 digits
 
 static int is_space(char c) { return c == ' ' || c == '\t' || c == '\r'; }
 
+static void inbox_load(void);
 static void load(void)
 {
     loaded = 1;
+    inbox_load();
     struct fat_file f;
     static char b[1024];
     if (!fat_mounted() || fat_open("/MODEM.TXT", &f) || f.is_dir) return;
@@ -644,6 +646,137 @@ static int clean_number(const char *s, char *out, int max)   /* digits and a lea
     return n >= 3 && n <= 19;
 }
 
+/* ---------------- 0.188 SMS inbox (the web page /sms, GET/POST /api/sms, 'modem inbox') ----------------
+ * Every received text (also from strangers - they are only not obeyed) and every text sent from the web / shell is kept in a
+ * ring of 24 and written to /SMS.LOG 2 s after a change (core 0, modem_poll): one line per text,
+ * "<i|o><unread 0|1>|<time>|<number>|<text>", a newline in the text is 0x1F. The SIM copy is deleted after reading as before. */
+#define NSMS 24
+struct smsrec { u8 dir, unread; u32 seq; char when[24]; char who[24]; char text[200]; };
+static struct smsrec ibx[NSMS];
+static int ib_n;                                          /* stored, oldest first in ibx[0..ib_n-1] */
+static u32 ib_seq;
+static volatile u8 ib_dirty;
+static u64 ib_save_at;
+static volatile int ibk;
+static void IL(void) { while (__atomic_test_and_set(&ibk, __ATOMIC_ACQUIRE)) ; }
+static void IU(void) { __atomic_clear(&ibk, __ATOMIC_RELEASE); }
+
+static void inbox_add(int dir, const char *who, const char *text, const char *when_fallback)
+{
+    char tt[32]; now_text(tt, sizeof(tt));
+    if (!tt[0] && when_fallback) scopy(tt, when_fallback, sizeof(tt));
+    IL();
+    if (ib_n == NSMS) { memmove(&ibx[0], &ibx[1], sizeof(ibx[0]) * (NSMS - 1)); ib_n--; }
+    struct smsrec *r = &ibx[ib_n++];
+    memset(r, 0, sizeof(*r));
+    r->dir = (u8)dir; r->unread = (u8)(dir == 0); r->seq = ++ib_seq;
+    scopy(r->when, tt, sizeof(r->when)); scopy(r->who, who, sizeof(r->who)); scopy(r->text, text, sizeof(r->text));
+    ib_dirty = 1; ib_save_at = timer_us() + 2000000ULL;
+    IU();
+}
+
+static void inbox_save(void)
+{
+    static char b[NSMS * 260 + 16];
+    int n = 0;
+    IL();
+    for (int i = 0; i < ib_n; i++) {
+        const struct smsrec *r = &ibx[i];
+        if (n > (int)sizeof(b) - 270) break;
+        b[n++] = r->dir ? 'o' : 'i'; b[n++] = r->unread ? '1' : '0'; b[n++] = '|';
+        for (const char *q = r->when; *q; q++) b[n++] = *q == '|' ? '/' : *q;
+        b[n++] = '|';
+        for (const char *q = r->who; *q; q++) b[n++] = *q == '|' ? '?' : *q;
+        b[n++] = '|';
+        for (const char *q = r->text; *q; q++) b[n++] = *q == '\n' ? 0x1F : *q == '\r' ? ' ' : *q;
+        b[n++] = '\n';
+    }
+    ib_dirty = 0;
+    IU();
+    if (fat_mounted()) fat_write_file("/SMS.LOG", b, (u32)n);
+}
+
+static void inbox_load(void)
+{
+    static char b[NSMS * 260 + 16];
+    struct fat_file f;
+    if (!fat_mounted() || fat_open("/SMS.LOG", &f) || f.is_dir) return;
+    int n = fat_read(&f, b, sizeof(b) - 1);
+    if (n <= 0) return;
+    b[n] = 0;
+    IL();
+    ib_n = 0;
+    for (char *p = b; *p && ib_n < NSMS; ) {
+        char *l = p; while (*p && *p != '\n') p++; if (*p) *p++ = 0;
+        if ((l[0] != 'i' && l[0] != 'o') || l[2] != '|') continue;
+        char *w = l + 3, *q = strchr(w, '|'); if (!q) continue; *q++ = 0;
+        char *who = q; q = strchr(who, '|'); if (!q) continue; *q++ = 0;
+        struct smsrec *r = &ibx[ib_n++];
+        memset(r, 0, sizeof(*r));
+        r->dir = l[0] == 'o'; r->unread = l[1] == '1'; r->seq = ++ib_seq;
+        scopy(r->when, w, sizeof(r->when)); scopy(r->who, who, sizeof(r->who));
+        int k = 0; for (; *q && k < (int)sizeof(r->text) - 1; q++) r->text[k++] = *q == 0x1F ? '\n' : *q;
+    }
+    IU();
+}
+
+/* the JSON for GET /api/sms: newest first, as many as fit (ip.c answers in a 4 KB buffer) */
+int modem_sms_json(char *o, int max)
+{
+    struct jb j = { o, 0, max };
+    int unread = 0;
+    IL();
+    for (int i = 0; i < ib_n; i++) if (ibx[i].unread) unread++;
+    jb_s(&j, "{\"modem\":"); jb_s(&j, on ? "true" : "false");
+    jb_s(&j, ",\"stored\":"); jb_n(&j, ib_n); jb_s(&j, ",\"unread\":"); jb_n(&j, unread);
+    jb_s(&j, ",\"received\":"); jb_n(&j, (long)got_in);
+    jb_s(&j, ",\"messages\":[");
+    int first = 1;
+    for (int i = ib_n - 1; i >= 0 && j.n < max - 420; i--) {
+        const struct smsrec *r = &ibx[i];
+        if (!first) jb_s(&j, ",");
+        first = 0;
+        jb_s(&j, "{\"id\":"); jb_n(&j, (long)r->seq);
+        jb_s(&j, ",\"dir\":\""); jb_s(&j, r->dir ? "out" : "in"); jb_s(&j, "\"");
+        jb_s(&j, ",\"new\":"); jb_s(&j, r->unread ? "true" : "false");
+        jb_s(&j, ",\"known\":"); jb_s(&j, known_number(r->who) ? "true" : "false");
+        jb_kv(&j, "time", r->when, 0); jb_kv(&j, "number", r->who, 0); jb_kv(&j, "text", r->text, 0);
+        jb_s(&j, "}");
+    }
+    IU();
+    jb_s(&j, "]}");
+    return j.n;
+}
+
+/* web / shell actions (any core): send, read (mark all read), delete id, clear. Returns an error text or 0. */
+const char *modem_sms_action(const char *cmd, const char *to, const char *text, long id)
+{
+    if (!strcmp(cmd, "send")) {
+        char num[24], t[164];
+        if (!on) return "the modem is off ('modem on')";
+        if (!clean_number(to, num, sizeof(num)) || !text[0]) return "need a number (digits, optional leading +) and a text";
+        int n = 0;
+        for (const char *p = text; *p && n < 160; p++) t[n++] = ((*p >= 32 && *p < 127) || *p == '\n') ? *p : '?';
+        t[n] = 0;
+        if (push(J_SMS, P_NONE, num, t, 60000)) return "the modem queue is full, try again in a moment";
+        inbox_add(1, num, t, 0);
+        return 0;
+    }
+    if (!strcmp(cmd, "read")) { IL(); for (int i = 0; i < ib_n; i++) ibx[i].unread = 0; ib_dirty = 1; ib_save_at = timer_us() + 2000000ULL; IU(); return 0; }
+    if (!strcmp(cmd, "clear")) { IL(); ib_n = 0; ib_dirty = 1; ib_save_at = timer_us() + 2000000ULL; IU(); return 0; }
+    if (!strcmp(cmd, "delete")) {
+        const char *e = "no such message";
+        IL();
+        for (int i = 0; i < ib_n; i++) if ((long)ibx[i].seq == id) {
+            memmove(&ibx[i], &ibx[i + 1], sizeof(ibx[0]) * (size_t)(ib_n - i - 1)); ib_n--;
+            ib_dirty = 1; ib_save_at = timer_us() + 2000000ULL; e = 0; break;
+        }
+        IU();
+        return e;
+    }
+    return "unknown command (send, read, delete, clear)";
+}
+
 /* core 1 (mqtt.c): set/sms set/call set/hangup set/answer set/at; the payload is plain or JSON.
  *   set/sms     "+421900123456 text..."  or {"to":"+421...","text":"..."}
  *   set/call    "+421900123456"          or {"to":"+421...","seconds":60}   (seconds 0 = until hangup)
@@ -865,6 +998,7 @@ static void job_end(int ok)
             for (int i = 1; i < rn; i++) { if (i > 1 && an < 438) all[an++] = '\n'; for (const char *q = rbuf[i]; *q && an < 438; q++) all[an++] = *q; }
             all[an] = 0;
             sms_event(rd_from, all, known_number(rd_from));
+            inbox_add(0, rd_from, all, rd_when);
             sms_in(rd_from, rbuf[1]);
         }
         break;
@@ -950,6 +1084,10 @@ static void line(const char *l)
         rd_from[0] = 0;
         const char *q = strchr(l, ',');
         if (q && q[1] == '"') { int n = 0; for (q += 2; *q && *q != '"' && n < 23; q++) rd_from[n++] = *q; rd_from[n] = 0; }
+        rd_when[0] = 0;                                   /* the 4th quoted field: the network's time stamp "26/11/27,10:00:00+04" */
+        { const char *p = l; int qn = 0;
+          while (*p && qn < 7) { if (*p == '"') qn++; p++; if (qn == 6) break; }
+          if (qn == 6) { int n = 0; for (; *p && *p != '"' && n < 23; p++) rd_when[n++] = *p; rd_when[n] = 0; } }
     }
     if (rn < 4) scopy(rbuf[rn++], l, sizeof(rbuf[0]));
 }
@@ -973,10 +1111,22 @@ static void sms_in(const char *from, const char *text)
             int sats = 0; modem_gps(0, 0, 0, 0, &sats, 0);
             scopy(reply, !gps_on ? "RoboOS: GPS is off ('gps on')" : gps_bad ? "RoboOS: this modem has no GPS" : sats ? "RoboOS: no GPS position yet (satellites in view)" : "RoboOS: no GPS position yet (antenna? sky?)", sizeof(reply));
         }
+        inbox_add(1, from, reply, 0);
         push(J_SMS, P_NONE, from, reply, 60000);
         return;
     }
-    alarm_sms_cmd(text, from, reply, sizeof(reply));
+    int was_cmd = alarm_sms_cmd(text, from, reply, sizeof(reply));
+    if (mq_on) {                                           /* 0.188 what was asked and what the board answered, to MQTT (codes masked) */
+        char mt[100]; int n = 0, dg = 0;
+        for (const char *q = text; *q && n < 98; q++) { dg = (*q >= '0' && *q <= '9') ? dg + 1 : 0; mt[n++] = dg >= 3 ? '*' : *q; }
+        mt[n] = 0;
+        static char b[440]; struct jb j = { b, 0, sizeof(b) };
+        jb_s(&j, "{\"event_type\":\"command\""); jb_kv(&j, "from", from, 0);
+        jb_kv(&j, "command", mt, 0); jb_s(&j, ",\"understood\":"); jb_s(&j, was_cmd ? "true" : "false");
+        jb_kv(&j, "reply", reply, 0); jb_s(&j, "}");
+        mev_push("modem/sms/command", b, 0);
+    }
+    inbox_add(1, from, reply, 0);
     push(J_SMS, P_NONE, from, reply, 60000);
 }
 
@@ -1043,6 +1193,7 @@ void modem_poll(void)
 {
     static int in;
     if (!loaded) load();
+    if (ib_dirty && timer_us() >= ib_save_at) inbox_save();
     if (!on || in) return;
     in = 1;
     if (dm >= 2) { data_poll(); in = 0; return; }
@@ -1307,6 +1458,20 @@ void modem_cmd(int argc, char **argv)
         else { kprintf("modem set answer_max <s>| sms_alarm|sms_arm|sms_disarm|call|commands|mqtt|mqtt_sms|mqtt_call|mqtt_at|mqtt_any|mqtt_any_sms|mqtt_any_call|mqtt_in_any on|off\n"); return; }
         if (!strncmp(argv[2], "mqtt", 4)) mqtt_rediscover();
         changed = 1;
+    } else if (!strcmp(a, "inbox")) {                       /* 0.188 */
+        if (argc > 2 && !strcmp(argv[2], "clear")) { modem_sms_action("clear", 0, 0, 0); kprintf("inbox cleared\n"); return; }
+        if (argc > 4 && !strcmp(argv[2], "fake")) {         /* for tests: puts a received text into the inbox */
+            char t[200]; int n = 0;
+            for (int i = 4; i < argc && n < 190; i++) { for (const char *q = argv[i]; *q && n < 190; q++) t[n++] = *q; if (i + 1 < argc) t[n++] = ' '; }
+            t[n] = 0; got_in++; inbox_add(0, argv[3], t, 0); kprintf("added\n"); return;
+        }
+        IL();
+        if (!ib_n) kprintf("the inbox is empty (page /sms)\n");
+        for (int i = ib_n - 1; i >= 0; i--)
+            kprintf("%s%s %s %s: %s\n", ibx[i].dir ? "->" : "<-", ibx[i].unread ? " NEW" : "", ibx[i].when, ibx[i].who, ibx[i].text);
+        IU();
+        if (argc > 2 && !strcmp(argv[2], "read")) modem_sms_action("read", 0, 0, 0);
+        return;
     } else if (!strcmp(a, "sms") && argc > 3) {
         if (!on) { kprintf("the modem is off ('modem on')\n"); return; }
         char t[164]; int n = 0;

@@ -768,6 +768,35 @@ logged_in:;
         put("{\"ok\":"); put(e ? "false" : "true"); put(",\"message\":"); put_str(e ? e : ""); put("}\n");
         return olen;
     }
+    if (!strcmp(path, "/api/sms")) {                      /* 0.188: the modem's SMS inbox (admin only: private texts) */
+        if (role < 2) return fail(403, "the SMS inbox needs an admin (token or admin user)");
+        if (get) {
+            head(200);
+            olen += modem_sms_json(out + olen, omax - olen);
+            return olen;
+        }
+        if (!post) return fail(405, "use GET or POST");
+        char key[12], cmd[10] = "", to[28] = "", sv[200], text[200] = "";
+        long n = 0, id = 0;
+        jp = body; jend = body + blen; jerr = 0;
+        if (!eat('{')) return fail(400, "expected {\"cmd\":\"send\",\"to\":\"+421...\",\"text\":\"...\"}");
+        if (peek() != '}') do {
+            if (value(&n, key, sizeof(key)) != J_STR) return fail(400, jerr ? jerr : "expected a key");
+            if (!eat(':')) return fail(400, "expected ':'");
+            int k = value(&n, sv, sizeof(sv));
+            if (k == J_NONE) return fail(400, jerr);
+            if (!strcmp(key, "cmd") && k == J_STR) scopy(cmd, sv, sizeof(cmd));
+            else if (!strcmp(key, "to") && k == J_STR) scopy(to, sv, sizeof(to));
+            else if (!strcmp(key, "text") && k == J_STR) scopy(text, sv, sizeof(text));
+            else if (!strcmp(key, "id") && k == J_NUM) id = n;
+            else return fail(400, "keys: cmd (send, read, delete, clear), to, text, id");
+        } while (eat(','));
+        if (!eat('}')) return fail(400, "expected ',' or '}'");
+        const char *e = modem_sms_action(cmd, to, text, id);
+        head(e ? 400 : 200);
+        put("{\"ok\":"); put(e ? "false" : "true"); put(",\"message\":"); put_str(e ? e : ""); put("}\n");
+        return olen;
+    }
     if (!strcmp(path, "/api/hue")) {                      /* 0.162: Philips Hue emulation for Alexa (hue.c) - settings */
         if (get) {
             head(200);
