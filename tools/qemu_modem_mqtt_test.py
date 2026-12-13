@@ -29,7 +29,7 @@ def mreply(s): b.sendall(s.encode())
 def modem_line(l):
     global in_text
     log.append(l)
-    if l in ("AT", "ATE0", "AT+CMEE=2", "AT+CMGF=1", 'AT+CSCS="GSM"', "AT+CNMI=2,1,0,0,0", "AT+CLIP=1", "AT+COPS=3,0", "AT+CMGD=1,4", "ATH", "AT&W", "ATA") or l.startswith("AT+CMGD="):
+    if l in ("AT", "ATE0", "AT+CMEE=2", "AT+CMGF=1", 'AT+CSCS="GSM"', "AT+CNMI=2,1,0,0,0", "AT+CLIP=1", "AT+COPS=3,0", "AT+CMGD=1,4", "ATH", "AT+CHUP", "AT&W", "ATA") or l.startswith("AT+CMGD="):
         mreply("\r\nOK\r\n")
     elif l == "ATI": mreply("\r\nSIM800 R14.18\r\n\r\nOK\r\n")
     elif l == "AT+CPIN?": mreply("\r\n+CPIN: READY\r\n\r\nOK\r\n")
@@ -139,7 +139,7 @@ checks = [
     ("sms/result ok:true", any(r["ok"] for r in js("modem/sms/result"))),
     ("set/call dialed", "+421900111222" in calls),
     ("call state dialing", any(c["state"] == "dialing" and c["direction"] == "out" for c in calls_json)),
-    ("set/hangup sent ATH + idle", "ATH" in log and any(c["state"] == "idle" and c.get("reason") == "hangup" for c in calls_json)),
+    ("set/hangup sent CHUP + ATH + idle", "AT+CHUP" in log and "ATH" in log and any(c["state"] == "idle" and c.get("reason") == "hangup" for c in calls_json)),
     ("set/at off by default", any((not r["ok"]) and "mqtt_at" in r.get("error", "") for r in js("modem/at"))),
     ("set/at answer (2 lines)", any(r["ok"] and r["answer"] == "Version line\nsecond line" for r in js("modem/at"))),
     ("set/call any number with seconds 0", "+421999000111" in calls),
