@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.190**
+Aktuálna verzia: **0.191**
 
 ## Podporované dosky
 
@@ -573,6 +573,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.188: SMS schránka - každá SMS, ktorú modem prijme (aj od cudzích čísel, tie sa stále neposlúchajú), a každá SMS poslaná z webu / shellu sa ukladá (24, v /SMS.LOG); nová stránka `/sms` (čítanie, odpoveď, odoslanie, mazanie, označenie ako prečítané; len admin, text sa zobrazuje ako čistý text) + `GET/POST /api/sms` + `modem inbox`; SMS príkazy aj po slovensky (`ZAPNI ALARM 1234`, `ZAPNI DOMA 1234`, `VYPNI ALARM 1234`, `STAV`); každý príkaz a odpoveď dosky ide do MQTT `<base>/modem/sms/command` (kód zamaskovaný), každá prijatá SMS do `<base>/modem/sms` ako doteraz a odpoveďová SMS sa ukladá aj do schránky.
 0.189: webová stránka modemu `/modem` - povolené čísla (pridanie / zmazanie, automatické zdvihnutie pre každé číslo), čo doska posiela (SMS / hovor pri alarme, SMS pri zapnutí / vypnutí, SMS príkazy), testovací hovor s položením a zdvihnutím, dáta cez LTE (vypnuté / auto / vždy, APN, stav PPP, IP, dôvod posledného zatvorenia); `GET/POST /api/modem` (len admin, heslo APN sa nikdy neposiela); zmeny bežia ako rovnaké príkazy shellu, takže sa ukladajú do /MODEM.TXT a /LINK.TXT ako doteraz.
 0.190: položenie hovoru funguje okamžite - `ATH` čakal vo fronte za bežiacim vytáčaním (až 20 s), takže testovací hovor z `/modem`, `modem hangup` alebo MQTT `set/hangup` sa nedal zastaviť; teraz sa čakajúce vytáčania zahodia a bežiace sa nahradí `ATH` hneď.
+0.191: položenie hlasového hovoru teraz posiela najprv `AT+CHUP` (LTE moduly SIMCom ako A7670E ukončia hlasový hovor len ním, `ATH` je pre dátové hovory), potom `ATH`; webová fronta príkazov (tlačidlá `/modem`) sa už nevolá sama do seba - príkaz sa vyberie z fronty pred spustením (možné zamrznutie).
 
 0.185: `intercom rec` normalizuje nahrávku (odstráni DC offset, špičku zosilní na ~80 %, najviac ×64 navyše; nahrávky pod 0,5 % ostanú nedotknuté, je to len šum; `raw` ako posledné slovo normalizáciu vypne) a zisk mikrofónu ide až do 256 (bolo 64; vzorka sa počíta z plných 24 bitov, takže vysoký zisk nestráca presnosť). Majiteľ: prvá nahrávka z INMP441 bola tichá - mikrofón samotný **funguje na Pi 3B+**.
 

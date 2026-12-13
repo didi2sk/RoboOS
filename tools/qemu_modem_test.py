@@ -42,7 +42,7 @@ def modem_line(l):
     global in_text
     log.append(l)
     if l == "AT" or l in ("ATE0", "AT+CMEE=2", "AT+CMGF=1", 'AT+CSCS="GSM"', "AT+CNMI=2,1,0,0,0", "AT+CLIP=1",
-                         "AT+COPS=3,0", "AT+CMGD=1,4", "ATH", "AT&W", "AT+IPR=9600", "AT+IPREX=9600"):
+                         "AT+COPS=3,0", "AT+CMGD=1,4", "ATH", "AT+CHUP", "AT&W", "AT+IPR=9600", "AT+IPREX=9600"):
         mreply("\r\nOK\r\n")
     elif l == "ATI":
         # 0.183: the A7670E answers "Manufacturer / Model / Revision" - the model must be the "Model:" line

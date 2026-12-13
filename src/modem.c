@@ -131,6 +131,8 @@ static int push(int type, int purpose, const char *a, const char *text, int ms)
     return r;
 }
 static int at(const char *c, int purpose, int ms) { return push(J_AT, purpose, c, 0, ms); }
+/* 0.191: SIMCom LTE modules (A7670E) end a VOICE call only with AT+CHUP (ATH is for data calls), the SIM800 takes both */
+static void hangup_cmds(void) { at("AT+CHUP", P_HUP, 5000); at("ATH", P_HUP, 5000); }
 
 /* the job being run */
 static struct job cur;
@@ -1126,19 +1128,20 @@ static int wq_push(const char *line)
 
 static void wq_poll(void)                                 /* core 0 */
 {
-    if (!wq_n || io_held()) return;
+    static int running;                                   /* 0.191: the command may poll the keyboard / modem itself -> never re-enter */
+    if (!wq_n || running || io_held()) return;
+    running = 1;
     while (__atomic_test_and_set(&wqk, __ATOMIC_ACQUIRE)) ;
     char line[112]; int have = 0;
-    if (wq_n) {
-        if (timer_us() - wq_at[0] > 60000000ULL) { for (int i = 1; i < wq_n; i++) { scopy(wq[i - 1], wq[i], sizeof(wq[0])); wq_at[i - 1] = wq_at[i]; } wq_n--; }
-        else { scopy(line, wq[0], sizeof(line)); have = 1; }
+    while (wq_n && timer_us() - wq_at[0] > 60000000ULL) { for (int i = 1; i < wq_n; i++) { scopy(wq[i - 1], wq[i], sizeof(wq[0])); wq_at[i - 1] = wq_at[i]; } wq_n--; }
+    if (wq_n) {                                           /* taken out BEFORE it runs */
+        scopy(line, wq[0], sizeof(line)); have = 1;
+        for (int i = 1; i < wq_n; i++) { scopy(wq[i - 1], wq[i], sizeof(wq[0])); wq_at[i - 1] = wq_at[i]; }
+        wq_n--;
     }
     __atomic_clear(&wqk, __ATOMIC_RELEASE);
-    if (!have) return;
-    if (!shell_prompt_run(line, "WEB")) return;           /* a program is running: try again */
-    while (__atomic_test_and_set(&wqk, __ATOMIC_ACQUIRE)) ;
-    if (wq_n) { for (int i = 1; i < wq_n; i++) { scopy(wq[i - 1], wq[i], sizeof(wq[0])); wq_at[i - 1] = wq_at[i]; } wq_n--; }
-    __atomic_clear(&wqk, __ATOMIC_RELEASE);
+    if (have && !shell_prompt_run(line, "WEB")) wq_push(line);   /* a program is running: try again later */
+    running = 0;
 }
 
 static void catn(char *d, int max, const char *s) { int n = (int)strlen(d); for (; *s && n < max - 1; s++) d[n++] = *s; d[n] = 0; }
@@ -1345,10 +1348,11 @@ static void hup_run(void)
     for (int i = jt; i != jh; i = (i + 1) % NJ) if (jq[i].type == J_DIAL) { jq[i].type = J_AT; jq[i].a[0] = 0; jq[i].purpose = P_NONE; jq[i].ms = 1; }
     junlock();
     if (busy && cur.type == J_DIAL) {
-        cur.type = J_AT; cur.purpose = P_HUP; cur.ms = 5000; cur.text[0] = 0; scopy(cur.a, "ATH", sizeof(cur.a));
+        cur.type = J_AT; cur.purpose = P_HUP; cur.ms = 5000; cur.text[0] = 0; scopy(cur.a, "AT+CHUP", sizeof(cur.a));
         rn = 0; phase = 0; deadline = timer_us() + 5000000;
-        tx("ATH\r");
-    } else at("ATH", P_HUP, 5000);
+        tx("AT+CHUP\r");
+        at("ATH", P_HUP, 5000);
+    } else hangup_cmds();
 }
 
 void modem_poll(void)
@@ -1407,7 +1411,7 @@ void modem_poll(void)
             at("ATA", P_ANS, 10000);
         }
     }
-    if (ans_end && t >= ans_end) { ans_end = 0; at("ATH", P_HUP, 5000); }
+    if (ans_end && t >= ans_end) { ans_end = 0; hangup_cmds(); }
     if (mq_on && ready) {                                  /* 0.164 modem/ status: on a change, every 2 minutes, after a reconnect */
         static u32 sig; static u64 st_at;
         u32 ns = (u32)(csq * 31 + reg * 7 + ereg * 3 + (oper[0] ? oper[0] + oper[1] * 256 : 0) + (lasterr[0] ? 1000 : 0) + ((u32)sent_ok + sent_fail + got_in + calls) * 4099);
@@ -1417,7 +1421,7 @@ void modem_poll(void)
         }
     }
     /* calls in an alarm: one number after the other, 25 s each */
-    if (hang_at && t >= hang_at) { hang_at = 0; at("ATH", P_HUP, 5000); call_next = t + 3000000; }
+    if (hang_at && t >= hang_at) { hang_at = 0; hangup_cmds(); call_next = t + 3000000; }
     if (call_idx >= 0 && !hang_at && t >= call_next && !busy) {
         if (call_idx >= nn) call_idx = -1;
         else { push(J_DIAL, P_NONE, nums[call_idx++], 0, 20000); call_next = ~0ULL; }
