@@ -69,6 +69,7 @@ static int rx_get(void)
     return c;
 }
 
+void modem_hangup_now(void);
 static void tx(const char *s) { for (; *s; s++) uart_modem_putc((u8)*s); }
 
 /* ---------------- jobs ---------------- */
@@ -787,8 +788,7 @@ void modem_mqtt_cmd(const char *what, const char *p, int pl)
     if (!on || !mq_on) return;
     static char a[40], t[200];
     if (!strcmp(what, "hangup")) {
-        call_idx = -1; hang_at = 0;
-        at("ATH", P_HUP, 5000);
+        modem_hangup_now();
         return;
     }
     if (!strcmp(what, "answer")) {
@@ -1334,6 +1334,23 @@ static void data_poll(void)
     else at("AT", P_NONE, 1000);
 }
 
+/* 0.190: hang up at ONCE. The ATH used to queue behind a running dial job (up to 20 s waiting for its answer), so the call
+ * could not be stopped for a long time. Any dial still in the queue is dropped, a running dial job is replaced by ATH. */
+static volatile int hup_now;
+void modem_hangup_now(void) { call_idx = -1; hang_at = 0; hup_now = 1; }
+static void hup_run(void)
+{
+    hup_now = 0;
+    jlock();
+    for (int i = jt; i != jh; i = (i + 1) % NJ) if (jq[i].type == J_DIAL) { jq[i].type = J_AT; jq[i].a[0] = 0; jq[i].purpose = P_NONE; jq[i].ms = 1; }
+    junlock();
+    if (busy && cur.type == J_DIAL) {
+        cur.type = J_AT; cur.purpose = P_HUP; cur.ms = 5000; cur.text[0] = 0; scopy(cur.a, "ATH", sizeof(cur.a));
+        rn = 0; phase = 0; deadline = timer_us() + 5000000;
+        tx("ATH\r");
+    } else at("ATH", P_HUP, 5000);
+}
+
 void modem_poll(void)
 {
     static int in;
@@ -1342,6 +1359,7 @@ void modem_poll(void)
     wq_poll();
     if (!on || in) return;
     in = 1;
+    if (hup_now && dm < 2) hup_run();
     if (dm >= 2) { data_poll(); in = 0; return; }
     int c;
     while ((c = rx_get()) >= 0) {
@@ -1631,7 +1649,7 @@ void modem_cmd(int argc, char **argv)
         kprintf("calling %s (hangs up after 25 s; 'modem hangup')\n", argv[2]);
         return;
     } else if (!strcmp(a, "hangup")) {
-        call_idx = -1; hang_at = 0; at("ATH", P_HUP, 5000);
+        modem_hangup_now();
         return;
     } else if (!strcmp(a, "at") && argc > 2) {
         if (!on) { kprintf("the modem is off ('modem on')\n"); return; }
