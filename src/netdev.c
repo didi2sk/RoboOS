@@ -33,6 +33,7 @@ static int last_want;
 static char close_why[80];                              /* why the last data link closed (shown by `net lte`) */
 
 void link_set_lte(int m) { lte_mode = m; }
+const char *link_lte_close_why(void) { return close_why; }
 int  link_lte_mode(void) { return lte_mode; }
 
 static int other_up(void) { return (eth_ok() && eth_link_cached() > 0) || wifi_joined(); }

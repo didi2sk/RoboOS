@@ -1092,6 +1092,151 @@ static void line(const char *l)
     if (rn < 4) scopy(rbuf[rn++], l, sizeof(rbuf[0]));
 }
 
+
+/* ---------------- 0.189 web control of the modem (page /modem, GET/POST /api/modem) ----------------
+ * GET = a JSON status. POST = a validated action; core 1 only builds a shell line from checked fields and queues it (4 slots),
+ * core 0 runs it from modem_poll with shell_prompt_run (only at the shell prompt, 60 s) - the same commands as on the keyboard,
+ * so saving (/MODEM.TXT, /LINK.TXT) and the rules stay in one place. */
+extern int link_lte_mode(void);
+#define NWQ 4
+static char wq[NWQ][112];
+static u64 wq_at[NWQ];
+static volatile int wqk;
+static int wq_n;
+
+static int safe_word(const char *s, int maxlen, int pass)
+{
+    int n = 0;
+    for (; *s; s++, n++) {
+        unsigned char c = (unsigned char)*s;
+        if (n >= maxlen || c <= 32 || c >= 127 || c == '"' || c == '\'' || c == '\\' || c == '#' || c == ';') return 0;
+        if (!pass && !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_' || c == '@' || c == ':')) return 0;
+    }
+    return 1;
+}
+
+static int wq_push(const char *line)
+{
+    while (__atomic_test_and_set(&wqk, __ATOMIC_ACQUIRE)) ;
+    int r = -1;
+    if (wq_n < NWQ) { scopy(wq[wq_n], line, sizeof(wq[0])); wq_at[wq_n] = timer_us(); wq_n++; r = 0; }
+    __atomic_clear(&wqk, __ATOMIC_RELEASE);
+    return r;
+}
+
+static void wq_poll(void)                                 /* core 0 */
+{
+    if (!wq_n || io_held()) return;
+    while (__atomic_test_and_set(&wqk, __ATOMIC_ACQUIRE)) ;
+    char line[112]; int have = 0;
+    if (wq_n) {
+        if (timer_us() - wq_at[0] > 60000000ULL) { for (int i = 1; i < wq_n; i++) { scopy(wq[i - 1], wq[i], sizeof(wq[0])); wq_at[i - 1] = wq_at[i]; } wq_n--; }
+        else { scopy(line, wq[0], sizeof(line)); have = 1; }
+    }
+    __atomic_clear(&wqk, __ATOMIC_RELEASE);
+    if (!have) return;
+    if (!shell_prompt_run(line, "WEB")) return;           /* a program is running: try again */
+    while (__atomic_test_and_set(&wqk, __ATOMIC_ACQUIRE)) ;
+    if (wq_n) { for (int i = 1; i < wq_n; i++) { scopy(wq[i - 1], wq[i], sizeof(wq[0])); wq_at[i - 1] = wq_at[i]; } wq_n--; }
+    __atomic_clear(&wqk, __ATOMIC_RELEASE);
+}
+
+static void catn(char *d, int max, const char *s) { int n = (int)strlen(d); for (; *s && n < max - 1; s++) d[n++] = *s; d[n] = 0; }
+static void numstr(char *d, int max, long v) { char t[16]; int k = 0; if (v < 0) v = 0; do t[k++] = (char)('0' + v % 10); while ((v /= 10)); char o[16]; int n = 0; while (k) o[n++] = t[--k]; o[n] = 0; catn(d, max, o); }
+
+const char *modem_web_action(const char *cmd, const char *a1, const char *a2, const char *a3, long n)
+{
+    char num[24], line[112];
+    line[0] = 0;
+    if (!strcmp(cmd, "number_add") || !strcmp(cmd, "number_del") || !strcmp(cmd, "number_answer") || !strcmp(cmd, "call")) {
+        char raw[28]; int rn2 = 0;                          /* spaces, dashes and brackets are allowed in what the page sends */
+        for (const char *q = a1; *q && rn2 < 26; q++) if (*q != ' ' && *q != '-' && *q != '(' && *q != ')') raw[rn2++] = *q;
+        raw[rn2] = 0;
+        if (!clean_number(raw, num, sizeof(num))) return "need a number (digits, optional leading +, 4-19 of them)";
+        if (!strcmp(cmd, "call")) {
+            if (!on) return "the modem is off";
+            catn(line, sizeof(line), "modem call "); catn(line, sizeof(line), num);
+        } else if (!strcmp(cmd, "number_add")) {
+            if (nn >= MAXNUM && num_slot(num) < 0) return "the list is full (5 numbers)";
+            if (num_slot(num) >= 0) return "the number is already in the list";
+            catn(line, sizeof(line), "modem number add "); catn(line, sizeof(line), num);
+            if (n > 0) { catn(line, sizeof(line), " answer "); numstr(line, sizeof(line), n > 30 ? 30 : n); }
+        } else if (!strcmp(cmd, "number_del")) {
+            if (num_slot(num) < 0) return "the number is not in the list";
+            catn(line, sizeof(line), "modem number del "); catn(line, sizeof(line), num);
+        } else {
+            if (num_slot(num) < 0) return "the number is not in the list";
+            catn(line, sizeof(line), "modem number answer "); catn(line, sizeof(line), num);
+            if (n > 0) { catn(line, sizeof(line), " "); numstr(line, sizeof(line), n > 30 ? 30 : n); } else catn(line, sizeof(line), " off");
+        }
+    } else if (!strcmp(cmd, "hangup")) { catn(line, sizeof(line), "modem hangup");
+    } else if (!strcmp(cmd, "answer")) { catn(line, sizeof(line), "modem at ATA");
+    } else if (!strcmp(cmd, "set")) {
+        static const char *keys[] = { "sms_alarm", "sms_arm", "sms_disarm", "call", "commands", 0 };
+        int ok = 0; for (int i = 0; keys[i]; i++) if (!strcmp(keys[i], a1)) ok = 1;
+        if (!ok) return "key: sms_alarm, sms_arm, sms_disarm, call, commands";
+        catn(line, sizeof(line), "modem set "); catn(line, sizeof(line), a1); catn(line, sizeof(line), n ? " on" : " off");
+    } else if (!strcmp(cmd, "apn")) {
+        if (!a1[0] || !safe_word(a1, 39, 0)) return "APN: letters, digits . - _ (up to 39)";
+        if (!safe_word(a2, 23, 0)) return "user: letters, digits . - _ @ :";
+        if (!safe_word(a3, 23, 1)) return "password: printable characters without space, quotes, backslash, # and ;";
+        catn(line, sizeof(line), "modem apn "); catn(line, sizeof(line), a1);
+        catn(line, sizeof(line), " "); catn(line, sizeof(line), a2[0] ? a2 : "none");
+        catn(line, sizeof(line), " "); catn(line, sizeof(line), a3[0] ? a3 : "none");
+    } else if (!strcmp(cmd, "lte")) {
+        if (strcmp(a1, "off") && strcmp(a1, "auto") && strcmp(a1, "on")) return "mode: off, auto, on";
+        catn(line, sizeof(line), "net lte "); catn(line, sizeof(line), a1);
+    } else return "unknown command";
+    return wq_push(line) ? "too many requests, wait a moment" : 0;
+}
+
+/* GET /api/modem: everything the page shows (the APN password is never sent) */
+int modem_web_json(char *o, int max)
+{
+    struct jb j = { o, 0, max };
+    char ib[160]; modem_info(ib, sizeof(ib));
+    static const char *dn[] = { "not dialed", "dialing", "connected", "leaving data mode" };
+    static const char *pn[] = { "idle", "LCP", "login", "IPCP", "UP" };
+    jb_s(&j, "{\"on\":"); jb_s(&j, on ? "true" : "false");
+    jb_s(&j, ",\"ready\":"); jb_s(&j, ready ? "true" : "false");
+    jb_kv(&j, "info", ib, 0); jb_kv(&j, "model", model, 0); jb_kv(&j, "operator", oper, 0);
+    jb_s(&j, ",\"sim\":\""); jb_s(&j, sim == 1 ? "ready" : sim == 2 ? "wants a PIN" : "unknown"); jb_s(&j, "\"");
+    jb_s(&j, ",\"signal_dbm\":"); if (csq < 99) jb_n(&j, -113 + 2 * csq); else jb_s(&j, "null");
+    jb_s(&j, ",\"reg\":"); jb_n(&j, reg); jb_s(&j, ",\"lte_reg\":"); jb_n(&j, ereg);
+    jb_s(&j, ",\"sms_sent\":"); jb_n(&j, (long)sent_ok); jb_s(&j, ",\"sms_failed\":"); jb_n(&j, (long)sent_fail);
+    jb_s(&j, ",\"sms_received\":"); jb_n(&j, (long)got_in); jb_s(&j, ",\"calls\":"); jb_n(&j, (long)calls);
+    jb_kv(&j, "error", lasterr, 0);
+    jb_s(&j, ",\"call\":{"); jb_kv(&j, "state", cs_name(), 1); jb_kv(&j, "number", cs_num, 0);
+    jb_s(&j, ",\"known\":"); jb_s(&j, cs_known ? "true" : "false"); jb_s(&j, "}");
+    jb_s(&j, ",\"numbers\":[");
+    for (int i = 0; i < nn; i++) { if (i) jb_s(&j, ","); jb_s(&j, "{"); jb_kv(&j, "number", nums[i], 1); jb_s(&j, ",\"answer\":"); jb_n(&j, nans[i]); jb_s(&j, "}"); }
+    jb_s(&j, "],\"max_numbers\":"); jb_n(&j, MAXNUM);
+    jb_s(&j, ",\"sms_alarm\":"); jb_s(&j, sms_alarm ? "true" : "false");
+    jb_s(&j, ",\"sms_arm\":"); jb_s(&j, sms_arm ? "true" : "false");
+    jb_s(&j, ",\"sms_disarm\":"); jb_s(&j, sms_disarm ? "true" : "false");
+    jb_s(&j, ",\"call_on_alarm\":"); jb_s(&j, do_call ? "true" : "false");
+    jb_s(&j, ",\"commands\":"); jb_s(&j, cmds ? "true" : "false");
+    jb_s(&j, ",\"data\":{");
+    jb_s(&j, "\"mode\":\""); jb_s(&j, link_lte_mode() == 2 ? "on" : link_lte_mode() == 1 ? "auto" : "off"); jb_s(&j, "\"");
+    jb_kv(&j, "apn", apn, 0); jb_kv(&j, "user", apn_user, 0);
+    jb_s(&j, ",\"has_password\":"); jb_s(&j, apn_pass[0] ? "true" : "false");
+    jb_kv(&j, "call", dn[dm & 3], 0); jb_kv(&j, "ppp", pn[ppp_state() % 5], 0);
+    jb_s(&j, ",\"up\":"); jb_s(&j, link_lte_up() ? "true" : "false");
+    unsigned char a[16];
+    if (ppp_addr(a)) {
+        char t[20];
+        for (int k = 0; k < 3; k++) {
+            t[0] = 0; for (int q = 0; q < 4; q++) { if (q) catn(t, sizeof(t), "."); numstr(t, sizeof(t), a[k * 4 + q]); }
+            jb_kv(&j, k == 0 ? "ip" : k == 1 ? "peer" : "dns", t, 0);
+        }
+    }
+    jb_kv(&j, "closed", link_lte_close_why(), 0);
+    jb_s(&j, ",\"dials\":"); jb_n(&j, (long)dm_dials); jb_s(&j, ",\"failed\":"); jb_n(&j, (long)dm_fail);
+    jb_s(&j, ",\"baud\":"); jb_n(&j, (long)dbaud);
+    jb_s(&j, "}}");
+    return j.n;
+}
+
 /* ---------------- incoming SMS commands ---------------- */
 
 static void sms_in(const char *from, const char *text)
@@ -1194,6 +1339,7 @@ void modem_poll(void)
     static int in;
     if (!loaded) load();
     if (ib_dirty && timer_us() >= ib_save_at) inbox_save();
+    wq_poll();
     if (!on || in) return;
     in = 1;
     if (dm >= 2) { data_poll(); in = 0; return; }
