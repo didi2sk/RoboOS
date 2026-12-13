@@ -509,8 +509,8 @@ out:
 /* 0.144: an SMS from a listed number (modem.c, core 0): ARM / HOME / DISARM <code>, STATUS, HELP; reply = the answer */
 int alarm_sms_cmd(const char *text, const char *from, char *reply, int max)
 {
-    char w[3][24]; int k = 0;
-    for (const char *p = text; *p && k < 3; ) {
+    char w[4][24]; int k = 0;
+    for (const char *p = text; *p && k < 4; ) {
         while (*p == ' ') p++;
         if (!*p) break;
         int n = 0;
@@ -520,13 +520,27 @@ int alarm_sms_cmd(const char *text, const char *from, char *reply, int max)
     }
     char who[40] = "SMS "; scopy(who + 4, from, (int)sizeof(who) - 4);
     char msg[80] = "";
-    if (k >= 2 && (!strcmp(w[0], "ARM") || !strcmp(w[0], "HOME") || !strcmp(w[0], "DISARM"))) {
+    /* 0.188 words: ARM / ZAPNI / AKTIVUJ (+ DOMA = home), HOME, DISARM / VYPNI / DEAKTIVUJ, STATUS / STAV; the word ALARM may follow
+     * ("ZAPNI ALARM 1234", "VYPNI 1234", "ZAPNI DOMA 1234"); the code is the next word */
+    int verb = 0, home = 0, j = 1;                         /* 1 arm, 2 disarm, 3 status */
+    if (k >= 1) {
+        const char *v = w[0];
+        if (!strcmp(v, "ARM") || !strcmp(v, "ZAPNI") || !strcmp(v, "AKTIVUJ") || !strcmp(v, "ZABEZPEC")) verb = 1;
+        else if (!strcmp(v, "HOME") || !strcmp(v, "DOMA")) { verb = 1; home = 1; }
+        else if (!strcmp(v, "DISARM") || !strcmp(v, "VYPNI") || !strcmp(v, "DEAKTIVUJ") || !strcmp(v, "ODOMKNI")) verb = 2;
+        else if (!strcmp(v, "STATUS") || !strcmp(v, "STAV")) verb = 3;
+        while (k > j && (!strcmp(w[j], "ALARM") || !strcmp(w[j], "DOMA") || !strcmp(w[j], "HOME") || !strcmp(w[j], "DOMOV"))) {
+            if (verb == 1 && strcmp(w[j], "ALARM")) home = 1;
+            j++;
+        }
+    }
+    if ((verb == 1 || verb == 2) && k > j) {
         char code_in[24]; int n = 0;                       /* the code as typed (digits) */
-        for (int i = 0; w[1][i] && n < 23; i++) code_in[n++] = w[1][i]; code_in[n] = 0;
-        act(w[0][0] == 'D' ? 2 : 1, w[0][0] == 'H', code_in, who, msg, sizeof(msg));
-    } else if (k >= 1 && !strcmp(w[0], "STATUS")) msg[0] = 0;
+        for (int i = 0; w[j][i] && n < 23; i++) code_in[n++] = w[j][i]; code_in[n] = 0;
+        act(verb == 2 ? 2 : 1, home, code_in, who, msg, sizeof(msg));
+    } else if (verb == 3) msg[0] = 0;
     else {
-        scopy(reply, "RoboOS: ARM <code>, HOME <code>, DISARM <code>, STATUS, GPS", max);
+        scopy(reply, "RoboOS: ARM <code>, HOME <code>, DISARM <code>, STATUS, GPS (also ZAPNI / DOMA / VYPNI / STAV)", max);
         return 0;
     }
     /* answer: what happened + the state now (+ open zones) */

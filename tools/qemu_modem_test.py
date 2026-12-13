@@ -131,6 +131,13 @@ cmd("gps on", 14)
 cmd("gps", 2)
 stored[3] = ("+421900111222", "gps")
 mreply('\r\n+CMTI: "SM",3\r\n'); pump(5)
+stored[4] = ("+421900111222", "zapni alarm 1234")
+mreply('\r\n+CMTI: "SM",4\r\n'); pump(6)
+stored[5] = ("+421900111222", "stav")
+mreply('\r\n+CMTI: "SM",5\r\n'); pump(5)
+stored[6] = ("+421900111222", "vypni alarm 1234")
+mreply('\r\n+CMTI: "SM",6\r\n'); pump(6)
+cmd("modem inbox", 3)
 cmd("time", 2)
 cmd("modem at AT+CSQ", 3)
 cmd("modem", 2)
@@ -145,6 +152,9 @@ checks = [
     ("SMS on arm", any("armed by keyboard" in t for n, t in sms_out)),
     ("SMS DISARM from a listed number ran", "DISARMED by SMS +421900111222" in txt or "disarmed by SMS" in " ".join(t for n, t in sms_out)),
     ("reply SMS to the sender", any(n == "+421900111222" and "Now:" in t for n, t in sms_out)),
+    ("Slovak ZAPNI ALARM armed + answered", any(n == "+421900111222" and "rm" in t and "Now:" in t for n, t in sms_out[-4:]) and "SMS +421900111222" in txt),
+    ("STAV answered with the state", any(n == "+421900111222" and t.startswith("Now:") for n, t in sms_out)),
+    ("inbox lists texts (in + out)", "<- " in txt and "-> " in txt and "zapni alarm" in txt),
     ("stranger ignored", "not in the list" in txt and not any(n == "+421999888777" for n, t in sms_out)),
     ("SMS on alarm", any("ALARM" in t for n, t in sms_out)),
     ("call on alarm", "+421900111222" in calls),
