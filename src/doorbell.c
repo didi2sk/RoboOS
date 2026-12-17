@@ -50,6 +50,7 @@ static u32 echo_missing;
 static u64 next_dist;
 static int led_pin, radar_hold = 30;                      /* 0.149 */
 static char ring_topic[48], ring_payload[48], move_topic[48], move_payload[48];
+static char end_topic[48], end_payload[48];             /* 0.192: sent when the gong has finished (restore a ducked music) */
 static u64 led_off_at;
 static volatile int ring_req;                             /* 0.151: set by core 1 (web / MQTT); 2 = a touch on the keypad */
 /* 0.157: the keypad (touch pad) as the bell: 0 off, 1 any = every touch rings, 2 smart = a touch that is not the
@@ -96,6 +97,7 @@ static void save(void)
     PUT("\ntouch_wait "); NUM(touch_wait); PUT("\ntouch_hold "); NUM(touch_hold);
     if (ring_topic[0]) { PUT("\nring_topic "); PUT(ring_topic); PUT("\nring_payload "); PUT(ring_payload); }
     if (move_topic[0]) { PUT("\nmove_topic "); PUT(move_topic); PUT("\nmove_payload "); PUT(move_payload); }
+    if (end_topic[0]) { PUT("\nend_topic "); PUT(end_topic); PUT("\nend_payload "); PUT(end_payload); }
     #undef NUM
     PUT("\n");
     #undef PUT
@@ -132,6 +134,8 @@ static void load(void)
         else if (!strcmp(l, "radar_hold")) { int p = 0; while (*v >= '0' && *v <= '9') p = p * 10 + (*v++ - '0'); if (p >= 1 && p <= 3600) radar_hold = p; }
         else if (!strcmp(l, "ring_topic")) scopy(ring_topic, v, sizeof(ring_topic));
         else if (!strcmp(l, "ring_payload")) scopy(ring_payload, v, sizeof(ring_payload));
+        else if (!strcmp(l, "end_topic")) scopy(end_topic, v, sizeof(end_topic));
+        else if (!strcmp(l, "end_payload")) scopy(end_payload, v, sizeof(end_payload));
         else if (!strcmp(l, "move_topic")) scopy(move_topic, v, sizeof(move_topic));
         else if (!strcmp(l, "move_payload")) scopy(move_payload, v, sizeof(move_payload));
         else if (!strcmp(l, "dist_trig") || !strcmp(l, "dist_echo") || !strcmp(l, "dist_cm")) {
@@ -265,6 +269,7 @@ static void ring(void)
         const char *ev = "{\"event_type\":\"ring\"}";
         mqtt_publish("doorbell", ev, (int)strlen(ev), 0);
     }
+    own_topic(end_topic, end_payload);                    /* 0.192: gong done - the music may come back */
     if (last_note[0]) kprintf("[DOORBELL] %s\n", last_note);
     led(0, 0);
     hold_until = timer_us() + 5000000;
@@ -387,14 +392,15 @@ void doorbell_cmd(int argc, char **argv)
         else if (*v || p < 2 || p > 27) { kprintf("led <pin 2-27>|off\n"); return; }
         else led_pin = p;
         changed = 1;
-    } else if (!strcmp(a, "topic") && argc > 3 && (!strcmp(argv[2], "ring") || !strcmp(argv[2], "move"))) {
-        char *t = argv[2][0] == 'r' ? ring_topic : move_topic, *pl = argv[2][0] == 'r' ? ring_payload : move_payload;
+    } else if (!strcmp(a, "topic") && argc > 3 && (!strcmp(argv[2], "ring") || !strcmp(argv[2], "move") || !strcmp(argv[2], "end"))) {
+        int kind = argv[2][0];
+        char *t = kind == 'r' ? ring_topic : kind == 'm' ? move_topic : end_topic, *pl = kind == 'r' ? ring_payload : kind == 'm' ? move_payload : end_payload;
         if (!strcmp(argv[3], "off")) { t[0] = pl[0] = 0; }
         else {
             scopy(t, argv[3][0] == '/' ? argv[3] + 1 : argv[3], 48);
             int n = 0; pl[0] = 0;                          /* the payload = the rest of the line */
             for (int i = 4; i < argc; i++) { if (n && n < 46) pl[n++] = ' '; for (const char *s = argv[i]; *s && n < 47; s++) pl[n++] = *s; pl[n] = 0; }
-            if (!pl[0]) scopy(pl, argv[2][0] == 'r' ? "ring" : "move", 48);
+            if (!pl[0]) scopy(pl, kind == 'r' ? "ring" : kind == 'm' ? "move" : "end", 48);
         }
         changed = 1;
     }
@@ -418,7 +424,7 @@ void doorbell_cmd(int argc, char **argv)
                 "       doorbell touch wait <ms> smart: ring this long after a lone touch (default 1500)\n"
                 "       doorbell touch hold <s>  at most one ring in this time (default 5)\n"
                 "       doorbell led <pin>|off   status LED: on while ringing, 0.5 s on a visit\n"
-                "       doorbell topic ring|move <topic> [payload]|off   also publish there (e.g. an old program's topics)\n"
+                "       doorbell topic ring|move|end <topic> [payload]|off   also publish there (end = after the gong: restore music)\n"
                 "       doorbell distance <trig> <echo> [cm]  HC-SR04: someone only when nearer than cm (default 100)\n"
                 "       doorbell distance <cm> | off          (with a radar too, both must agree; ECHO via a 5 V divider!)\n");
         return;
@@ -443,10 +449,11 @@ void doorbell_cmd(int argc, char **argv)
         if (!radar_pin) kprintf("  photo on card %s, to MQTT %s ('doorbell radar photo|mqtt on|off'), visits %u\n", radar_photo ? "on" : "off", radar_mqtt ? "on" : "off", visits);
         if (!radar_pin && visits) kprintf("  last visit %s%s%s\n", rlast_when, rlast_photo[0] ? ", photo " : "", rlast_photo);
     } else kprintf("distance sensor off ('doorbell distance <trig> <echo> [cm]')\n");
-    if (led_pin || ring_topic[0] || move_topic[0]) {
+    if (led_pin || ring_topic[0] || move_topic[0] || end_topic[0]) {
         kprintf("LED %s%s", led_pin ? "GPIO" : "off", ""); if (led_pin) kprintf("%d", led_pin);
         if (ring_topic[0]) kprintf(", ring -> %s \"%s\"", ring_topic, ring_payload);
         if (move_topic[0]) kprintf(", visit -> %s \"%s\"", move_topic, move_payload);
+        if (end_topic[0]) kprintf(", gong done -> %s \"%s\"", end_topic, end_payload);
         kprintf(", visits %d s apart\n", radar_hold);
     }
     if (touch_mode) kprintf("keypad as the bell: %s, at most one ring in %d s%s\n", touch_mode == 1 ? "every touch rings" : "a touch rings unless a code follows (smart)",
