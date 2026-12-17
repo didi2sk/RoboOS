@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.191**
+Aktuálna verzia: **0.192**
 
 ## Podporované dosky
 
@@ -574,6 +574,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.189: webová stránka modemu `/modem` - povolené čísla (pridanie / zmazanie, automatické zdvihnutie pre každé číslo), čo doska posiela (SMS / hovor pri alarme, SMS pri zapnutí / vypnutí, SMS príkazy), testovací hovor s položením a zdvihnutím, dáta cez LTE (vypnuté / auto / vždy, APN, stav PPP, IP, dôvod posledného zatvorenia); `GET/POST /api/modem` (len admin, heslo APN sa nikdy neposiela); zmeny bežia ako rovnaké príkazy shellu, takže sa ukladajú do /MODEM.TXT a /LINK.TXT ako doteraz.
 0.190: položenie hovoru funguje okamžite - `ATH` čakal vo fronte za bežiacim vytáčaním (až 20 s), takže testovací hovor z `/modem`, `modem hangup` alebo MQTT `set/hangup` sa nedal zastaviť; teraz sa čakajúce vytáčania zahodia a bežiace sa nahradí `ATH` hneď.
 0.191: položenie hlasového hovoru teraz posiela najprv `AT+CHUP` (LTE moduly SIMCom ako A7670E ukončia hlasový hovor len ním, `ATH` je pre dátové hovory), potom `ATH`; webová fronta príkazov (tlačidlá `/modem`) sa už nevolá sama do seba - príkaz sa vyberie z fronty pred spustením (možné zamrznutie).
+0.192: `doorbell topic end <topic> [payload]` - MQTT správa po dohraní gongu (spolu s `topic ring` na začiatku stlmí a vráti hudbu na spoločnom reproduktore); zapojenie jedného zosilňovača s viacerými zdrojmi (rezistorový mixér, PCM5102, bez relé) v sekcii zvončeka.
 
 0.185: `intercom rec` normalizuje nahrávku (odstráni DC offset, špičku zosilní na ~80 %, najviac ×64 navyše; nahrávky pod 0,5 % ostanú nedotknuté, je to len šum; `raw` ako posledné slovo normalizáciu vypne) a zisk mikrofónu ide až do 256 (bolo 64; vzorka sa počíta z plných 24 bitov, takže vysoký zisk nestráca presnosť). Majiteľ: prvá nahrávka z INMP441 bola tichá - mikrofón samotný **funguje na Pi 3B+**.
 
@@ -1565,6 +1566,29 @@ doorbell topic ring door/gong motion_detected     pošle hneď po stlačení (pa
 doorbell topic move door/move Pohyb detegovany!   pošle pri pohybe pred dverami
 doorbell test   /   doorbell radar test           skúška
 ```
+
+### Jeden reproduktor, viac zdrojov (zvonček + hudba z NUC) - bez relé
+
+```
+ NUC (hudba, 3.5 mm / USB DAC) --[ 10k ]--+
+                                          +--> vstup zosilňovača (TPA3116D2, L/R)
+ RoboOS (Pi + PCM5102 DAC) ----[ 10k ]----+
+                                          |
+ všetky zeme (GND) spolu -----------------+--> GND zosilňovača
+ zosilňovač: vlastný zdroj 12-24 V / 3 A (NIE z Pi), reproduktor 4-8 ohm
+```
+
+Pi -> PCM5102: BCK GPIO18, LRCK GPIO19, DIN GPIO21, VIN 3V3, GND, SCK na GND (modul si hodiny urobí sám).
+`sound out i2s` v RoboOS. Odpory 10 kOhm do spoločného bodu = pasívny mixér (bez prepínania, žiadne lupnutia).
+Hudbu na NUC / v Home Assistant stlmí MQTT správa:
+
+```
+doorbell topic ring music/duck 1     pri stlačení zvončeka (hneď, pred fotkou a gongom)
+doorbell topic end  music/duck 0     po dohraní gongu (hudba sa vráti)
+```
+
+V Home Assistant stačí automatizácia: trigger MQTT `music/duck` -> payload 1 = `media_player.volume_set` 0.1 (alebo pauza),
+payload 0 = pôvodná hlasitosť. Mixér tlmí oba zdroje o rovnakú mieru, takže zvonček bude počuť aj bez stlmenia, ale zreteľnejšie s ním.
 
 Fotky idú do `/CAM/<dátum>/` na karte a (s MQTT) do `<base>/camera`; odchádzajú aj bežné správy `<base>/doorbell` a
 `<base>/radar`. E-mail RoboOS posielať nevie.

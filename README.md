@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.191**
+Current version: **0.192**
 
 ## Supported boards
 
@@ -578,6 +578,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.189: modem web page `/modem` - allowed numbers (add / delete, auto answer per number), what the board sends (alarm SMS / call, arm / disarm texts, SMS commands), test call with hang up and answer, data over LTE (off / auto / always, APN, PPP state, IP, last close reason); `GET/POST /api/modem` (admin only, the APN password is never sent); changes run as the same shell commands, so they are saved to /MODEM.TXT and /LINK.TXT as before.
 0.190: hang up works at once - the `ATH` used to wait in the queue behind a running dial job (up to 20 s), so a test call from `/modem`, `modem hangup` or MQTT `set/hangup` could not be stopped; now any dial still queued is dropped and a running one is replaced by `ATH` immediately.
 0.191: hang up of a voice call now sends `AT+CHUP` first (SIMCom LTE modules such as the A7670E end a voice call only with it, `ATH` is for data calls), then `ATH`; the web command queue (`/modem` buttons) no longer re-enters itself - the command is taken out of the queue before it runs (a possible freeze).
+0.192: `doorbell topic end <topic> [payload]` - an MQTT message sent after the gong has finished (with `topic ring` at the start it ducks and restores music on a shared speaker); wiring for one amplifier with several sources (resistor mixer, PCM5102, no relay) in the doorbell section.
 
 0.185: `intercom rec` normalises the recording (removes the DC offset, scales the peak to ~80 %, at most x64 extra; recordings under 0.5 % are left alone as pure noise; `raw` as the last word turns it off) and the microphone gain goes up to 256 (was 64; the sample is now computed from the full 24 bits, so high gain keeps its precision). Owner: the first recording from the INMP441 was quiet - the microphone itself **works on the Pi 3B+**.
 
@@ -1579,6 +1580,28 @@ doorbell topic ring door/gong motion_detected     published at once on a press (
 doorbell topic move door/move Pohyb detegovany!   published on a radar visit
 doorbell test   /   doorbell radar test           try it
 ```
+
+### One speaker, several sources (doorbell + music from a NUC) - no relay
+
+```
+ NUC (hudba, 3.5 mm / USB DAC) --[ 10k ]--+
+                                          +--> amplifier input (TPA3116D2, L/R)
+ RoboOS (Pi + PCM5102 DAC) ----[ 10k ]----+
+                                          |
+ all grounds (GND) together -----------------+--> GND amplifiera
+ amplifier: own 12-24 V / 3 A supply (NOT from the Pi), speaker 4-8 ohm
+```
+
+Pi to PCM5102: BCK GPIO18, LRCK GPIO19, DIN GPIO21, VIN 3V3, GND, SCK na GND (the module makes its own clock).
+`sound out i2s` v RoboOS. 10 kOhm resistors into one point = a passive mixer (nothing switches, no clicks).
+An MQTT message lets the NUC / Home Assistant duck the music:
+
+```
+doorbell topic ring music/duck 1     on a press (at once, before photo and gong)
+doorbell topic end  music/duck 0     after the gong (music comes back)
+```
+
+In Home Assistant an automation is enough: trigger MQTT `music/duck`, payload 1 = `media_player.volume_set` 0.1 (or pause), payload 0 = the old volume. The mixer attenuates both sources equally, so the bell is audible without ducking but clearer with it.
 
 The photos go to `/CAM/<date>/` on the card and (with MQTT) to `<base>/camera`; the usual `<base>/doorbell` and
 `<base>/radar` messages are sent as well. RoboOS cannot send e-mail.
