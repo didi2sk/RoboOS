@@ -18,7 +18,65 @@ sma_z  = 26;
 ear_hole = 4.5;
 usbc_y = 40;              // modem USB-C: position along the USB/Ethernet end wall from the micro-USB side (photo: next to the HAT audio jack)  CHECK
 usbc_z = 19;              // centre height above the floor (HAT PCB top ~16.5 + half the connector)  CHECK
-usbc_w = 13;  usbc_h = 7.5;  // opening for the plug body (overmold), not just the port
+usbc_w = 20;  usbc_h = 11;   // opening for the plug body with its strain relief (overmold ~17 x 9), not just the port
+usbc_wall = "end";       // "end" = USB/Ethernet end wall (usbc_y), "back" = the long wall away from the micro-USB side (usbc_x)
+usbc_x = 62;              // used with usbc_wall = "back": position from the SD end
+$fn = 40;
+
+module rrect(x, y, h, r=3) { hull() for (i=[r, x-r], j=[r, y-r]) translate([i, j, 0]) cylinder(r=r, h=h); }
+
+// position of the Pi board origin (SD end = x 0, micro-USB side = y 0) inside the box
+module at_pi() translate([wall + gap, wall + gap, 0]) children();
+
+module cut_x(y0, w, z0, h, side)   // window through the left (side=0) or right (side=1) wall
+{ translate([side ? ox - wall - 0.1 : -0.1, y0 - w/2, z0]) cube([wall + 0.2 + (side ? 0 : 0), w, h]); }
+
+module base() {
+    difference() {
+        union() {
+            rrect(ox, oy, inner_h*0 + stand);                 // floor
+            difference() { rrect(ox, oy, stand + inner_h);    // walls
+                translate([wall, wall, 1.6]) rrect(ix, iy, stand + inner_h, 1.5); }
+            // standoffs
+            at_pi() for (i=[3.5, 3.5+hole_x], j=[3.5, 3.5+hole_y]) translate([i, j, 0]) cylinder(d=6, h=stand);
+            // lid screw posts in the corners (M3)
+            for (i=[wall+3.2, ox-wall-3.2], j=[wall+3.2, oy-wall-3.2]) translate([i, j, 0]) cylinder(d=7, h=stand+inner_h-3);
+            // wall ears (screw holes)
+            for (s=[-1, 1]) translate([ox/2 + s*(ox/2 + 8), oy/2, 0]) hull() { cylinder(d=14, h=3); translate([-s*8, 0, 0]) cylinder(d=14, h=3); }
+        }
+        // Pi standoff screw pilot holes (M2.5 self tapping)
+        at_pi() for (i=[3.5, 3.5+hole_x], j=[3.5, 3.5+hole_y]) translate([i, j, 1.6]) cylinder(d=2.1, h=stand+1);
+        // lid screw pilot holes (M3)
+        for (i=[wall+3.2, ox-wall-3.2], j=[wall+3.2, oy-wall-3.2]) translate([i, j, 4]) cylinder(d=2.6, h=stand+inner_h);
+        // ear holes (screw head 8 mm countersunk)
+        for (s=[-1, 1]) translate([ox/2 + s*(ox/2 + 8 + 4), oy/2, -0.1]) { cylinder(d=ear_hole, h=4); translate([0,0,1.2]) cylinder(d1=ear_hole, d2=9, h=1.9); }
+        // keyhole slots in the floor for two screws (hang on the wall first)
+        for (j=[oy*0.28, oy*0.72]) translate([ox/2, j, -0.1]) hull() { cylinder(d=4.5, h=4); translate([0, 0, 0]) cylinder(d=4.5, h=4); }
+        // ---- port windows (Pi 3B layout) ----
+        at_pi() {
+            // USB x2 + Ethernet on the right short wall (x = 85)
+            for (y=[29, 47]) translate([pi_w - 1, y - 7.2, pcb_top - 0.5]) cube([wall + gap + 2, 14.4, 16.5]);
+            translate([pi_w - 1, 10.25 - 8.2, pcb_top - 0.5]) cube([wall + gap + 2, 16.4, 14]);
+            // SD card on the left short wall
+            translate([-wall - gap - 1, 28 - 7, stand - 1]) cube([wall + gap + 2, 14, 4.5]);
+            // micro-USB power, HDMI, audio on the bottom long wall (y = 0)
+            translate([10.6 - 7, -wall - gap - 1, pcb_top - 1]) cube([14, wall + gap + 2, 8]); // micro-USB port
+            translate([32 - 11, -wall - gap - 1, pcb_top - 1]) cube([22, wall + gap + 2, 12]);   // HDMI plug body
+            translate([53.5, -wall - gap - 1, pcb_top + 3]) rotate([-90, 0, 0]) cylinder(d=8, h=wall + gap + 2);
+        }
+        // USB-C cable opening for the modem HAT (plug body + strain relief must pass)
+        if (usbc_wall == "end")
+            at_pi() translate([pi_w - 1, usbc_y, usbc_z]) rotate([0, 90, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([0, d, 0]) cylinder(d=usbc_h, h=wall + gap + 2);
+        else
+            at_pi() translate([usbc_x, pi_d + gap - 1, usbc_z]) rotate([-90, 0, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([d, 0, 0]) cylinder(d=usbc_h, h=wall + gap + 2);
+        // SMA holes in the SD-end wall (GPS, LTE) - the u.FL connectors of the HAT are at that end (photo)
+sma_z  = 26;
+ear_hole = 4.5;
+usbc_y = 40;              // modem USB-C: position along the USB/Ethernet end wall from the micro-USB side (photo: next to the HAT audio jack)  CHECK
+usbc_z = 19;              // centre height above the floor (HAT PCB top ~16.5 + half the connector)  CHECK
+usbc_w = 20;  usbc_h = 11;   // opening for the plug body with its strain relief (overmold ~17 x 9), not just the port
+usbc_wall = "end";       // "end" = USB/Ethernet end wall (usbc_y), "back" = the long wall away from the micro-USB side (usbc_x)
+usbc_x = 62;              // used with usbc_wall = "back": position from the SD end
 $fn = 40;
 
 module rrect(x, y, h, r=3) { hull() for (i=[r, x-r], j=[r, y-r]) translate([i, j, 0]) cylinder(r=r, h=h); }
