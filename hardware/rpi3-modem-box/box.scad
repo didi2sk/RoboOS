@@ -16,9 +16,14 @@ sma_d  = 6.5;             // SMA panel connector thread hole (typical 6.2-6.4 + 
 sma_y  = [34, 49];        // SMA holes in the SD-end wall (GPS, LTE) - the u.FL connectors of the HAT are at that end (photo)
 sma_z  = 26;
 ear_hole = 4.5;
+ear_len = 16;              // how far the wall ears stick out; the screw hole is in the middle of that
+ear_t = 3;                // ear thickness
+ear_y = 22;               // ear position along the side (mm from the micro-USB side; lower = nearer the front)
 usbc_y = 40;              // modem USB-C: position along the USB/Ethernet end wall from the micro-USB side (photo: next to the HAT audio jack)  CHECK
 usbc_z = 19;              // centre height above the floor (HAT PCB top ~16.5 + half the connector)  CHECK
-usbc_w = 13;  usbc_h = 7.5;  // opening for the plug body (overmold), not just the port
+usbc_w = 20;  usbc_h = 11;   // opening for the plug body with its strain relief (overmold ~17 x 9), not just the port
+usbc_wall = "end";       // "end" = USB/Ethernet end wall (usbc_y), "back" = the long wall away from the micro-USB side (usbc_x)
+usbc_x = 62;              // used with usbc_wall = "back": position from the SD end
 $fn = 40;
 
 module rrect(x, y, h, r=3) { hull() for (i=[r, x-r], j=[r, y-r]) translate([i, j, 0]) cylinder(r=r, h=h); }
@@ -40,14 +45,14 @@ module base() {
             // lid screw posts in the corners (M3)
             for (i=[wall+3.2, ox-wall-3.2], j=[wall+3.2, oy-wall-3.2]) translate([i, j, 0]) cylinder(d=7, h=stand+inner_h-3);
             // wall ears (screw holes)
-            for (s=[-1, 1]) translate([ox/2 + s*(ox/2 + 8), oy/2, 0]) hull() { cylinder(d=14, h=3); translate([-s*8, 0, 0]) cylinder(d=14, h=3); }
+            for (s=[-1, 1]) translate([ox/2 + s*(ox/2), ear_y, 0]) hull() { translate([s*(ear_len - 7), 0, 0]) cylinder(d=14, h=ear_t); translate([-s*3, 0, 0]) cylinder(d=14, h=ear_t); }
         }
         // Pi standoff screw pilot holes (M2.5 self tapping)
         at_pi() for (i=[3.5, 3.5+hole_x], j=[3.5, 3.5+hole_y]) translate([i, j, 1.6]) cylinder(d=2.1, h=stand+1);
         // lid screw pilot holes (M3)
         for (i=[wall+3.2, ox-wall-3.2], j=[wall+3.2, oy-wall-3.2]) translate([i, j, 4]) cylinder(d=2.6, h=stand+inner_h);
         // ear holes (screw head 8 mm countersunk)
-        for (s=[-1, 1]) translate([ox/2 + s*(ox/2 + 8 + 4), oy/2, -0.1]) { cylinder(d=ear_hole, h=4); translate([0,0,1.2]) cylinder(d1=ear_hole, d2=9, h=1.9); }
+        for (s=[-1, 1]) translate([ox/2 + s*(ox/2 + ear_len/2), ear_y, -0.1]) { cylinder(d=ear_hole, h=4); translate([0,0,1.2]) cylinder(d1=ear_hole, d2=9, h=1.9); }
         // keyhole slots in the floor for two screws (hang on the wall first)
         for (j=[oy*0.28, oy*0.72]) translate([ox/2, j, -0.1]) hull() { cylinder(d=4.5, h=4); translate([0, 0, 0]) cylinder(d=4.5, h=4); }
         // ---- port windows (Pi 3B layout) ----
@@ -62,8 +67,11 @@ module base() {
             translate([32 - 11, -wall - gap - 1, pcb_top - 1]) cube([22, wall + gap + 2, 12]);   // HDMI plug body
             translate([53.5, -wall - gap - 1, pcb_top + 3]) rotate([-90, 0, 0]) cylinder(d=8, h=wall + gap + 2);
         }
-        // USB-C cable opening for the modem HAT: in the USB/Ethernet end wall, above the Pi ports (photo)
-        at_pi() translate([pi_w - 1, usbc_y, usbc_z]) rotate([0, 90, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([0, d, 0]) cylinder(d=usbc_h, h=wall + gap + 2);
+        // USB-C cable opening for the modem HAT (plug body + strain relief must pass)
+        if (usbc_wall == "end")
+            at_pi() translate([pi_w - 1, usbc_y, usbc_z]) rotate([0, 90, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([0, d, 0]) cylinder(d=usbc_h, h=wall + gap + 2);
+        else
+            at_pi() translate([usbc_x, pi_d + gap - 1, usbc_z]) rotate([-90, 0, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([d, 0, 0]) cylinder(d=usbc_h, h=wall + gap + 2);
         // SMA holes (GPS, LTE) in the SD-end wall, D-shaped flat
         for (y=sma_y) translate([-0.1, wall + gap + y, sma_z]) rotate([0, 90, 0]) intersection() {
             cylinder(d=sma_d, h=wall + 0.2); translate([-2.95, -sma_d/2, 0]) cube([5.9, sma_d, wall + 0.2]); }
