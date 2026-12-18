@@ -93,7 +93,9 @@ module lid() {
         union() {
             rrect(ox, oy, 2.4);
             // inner lip for alignment
-            translate([wall + 0.3, wall + 0.3, 2.4]) difference() { rrect(ix - 0.6, iy - 0.6, 2.2, 1.5); translate([1.6, 1.6, -0.1]) rrect(ix - 3.8, iy - 3.8, 2.6, 1); }
+            translate([wall + 0.3, wall + 0.3, 2.4]) difference() { rrect(ix - 0.6, iy - 0.6, 2.2, 1.5); translate([1.6, 1.6, -0.1]) rrect(ix - 3.8, iy - 3.8, 2.6, 1);
+                // keep the lip away from the screw posts of the base (it covered the lid screw holes and would hit the posts)
+                for (i=[wall+3.2, ox-wall-3.2], j=[wall+3.2, oy-wall-3.2]) translate([i - wall - 0.3, j - wall - 0.3, -0.1]) cylinder(d=9, h=3); }
         }
         for (i=[wall+3.2, ox-wall-3.2], j=[wall+3.2, oy-wall-3.2]) translate([i, j, -0.1]) { cylinder(d=3.4, h=3); cylinder(d1=6.4, d2=3.4, h=2); }
         // vent slots over the Pi processor area
