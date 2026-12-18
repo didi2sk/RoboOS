@@ -53,7 +53,10 @@ module base() {
             // lid screw posts in the corners (M3)
             for (i=[wall+3.2, ox-wall-3.2], j=[wall+3.2, oy-wall-3.2]) translate([i, j, 0]) cylinder(d=7, h=stand+inner_h-3);
             // wall ears (screw holes)
-            for (s=[-1, 1]) translate([ox/2 + s*(ox/2), ear_y, 0]) hull() { translate([s*(ear_len - 7), 0, 0]) cylinder(d=14, h=ear_t); translate([-s*3, 0, 0]) cylinder(d=14, h=ear_t); }
+            for (s=[-1, 1]) translate([ox/2 + s*(ox/2), ear_y, 0]) difference() {
+                hull() { translate([s*(ear_len - 7), 0, 0]) cylinder(d=14, h=ear_t); translate([-s*3, 0, 0]) cylinder(d=14, h=ear_t); }
+                translate([s > 0 ? -20 : wall, -10, -1]) cube([20 - wall, 20, ear_t + 2]);   // nothing of the ear inside the box (it stuck out on the floor)
+            }
         }
         // Pi standoff screw pilot holes (M2.5 self tapping)
         at_pi() for (i=[3.5, 3.5+hole_x], j=[3.5, 3.5+hole_y]) translate([i, j, 1]) cylinder(d=2.1, h=stand);
