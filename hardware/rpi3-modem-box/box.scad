@@ -88,8 +88,6 @@ module lid() {
         for (i=[wall+3.2, ox-wall-3.2], j=[wall+3.2, oy-wall-3.2]) translate([i, j, -0.1]) { cylinder(d=3.4, h=3); cylinder(d1=6.4, d2=3.4, h=2); }
         // vent slots over the Pi processor area
         for (k=[0:5]) translate([ox/2 - 20 + k*8, oy/2 - 16, -0.1]) rrect(3, 32, 3, 1.5);
-        // window for the modem LEDs / SIM tray (CHECK position against your HAT)
-        translate([ox - 38, oy - 22, -0.1]) rrect(22, 9, 3, 1.5);
     }
 }
 
