@@ -60,7 +60,7 @@ module base() {
             }
         }
         // Pi standoff screw pilot holes (M2.5 self tapping)
-        at_pi() for (i=[3.5, 3.5+hole_x], j=[3.5, 3.5+hole_y]) translate([i, j, 1]) cylinder(d=2.1, h=stand);
+        at_pi() for (i=[3.5, 3.5+hole_x], j=[3.5, 3.5+hole_y]) translate([i, j, -0.1]) { cylinder(d=2.7, h=stand + 1); cylinder(d1=5.2, d2=2.7, h=1.6); }   // through the floor: M2.5 screw from below, head countersunk
         // lid screw pilot holes (M3)
         for (i=[wall+3.2, ox-wall-3.2], j=[wall+3.2, oy-wall-3.2]) translate([i, j, 4]) cylinder(d=2.6, h=stand+inner_h);
         // ear holes (screw head 8 mm countersunk)
