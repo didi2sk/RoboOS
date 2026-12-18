@@ -72,8 +72,6 @@ module base() {
             // USB x2 + Ethernet on the right short wall (x = 85)
             for (y=[29, 47]) translate([pi_w - 1, y - 7.2, pcb_top - 0.5]) cube([wall + gap + 2, 14.4, 16.5]);   // one window per USB stack, the bar between them stays
             translate([pi_w - 1, 10.25 - 8.2, pcb_top - 0.5]) cube([wall + gap + 2, 16.4, 14]);
-            // SD card on the left short wall
-            translate([-wall - gap - 1, 28 - 7, stand - 1]) cube([wall + gap + 2, 14, 4.5]);
             // micro-USB power, HDMI, audio on the bottom long wall (y = 0)
             // SIM card access window (front wall, at the height of the modem HAT)
             translate([sim_x, -wall - gap - pad_y - 1, sim_z]) rotate([-90, 0, 0]) hull() for (d=[-(sim_w-sim_h)/2, (sim_w-sim_h)/2]) translate([d, 0, 0]) cylinder(d=sim_h, h=wall + gap + pad_y + 2);
