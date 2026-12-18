@@ -21,7 +21,7 @@ sma_z  = 26;
 ear_hole = 4.5;
 ear_len = 16;              // how far the wall ears stick out; the screw hole is in the middle of that
 ear_t = 3;                // ear thickness
-ear_y = 22;               // ear position along the side (mm from the micro-USB side; lower = nearer the front)
+ear_x = 22;               // the two ears sit on the back wall, this far from the left / right end
 usbc_y = 40;              // modem USB-C: position along the USB/Ethernet end wall from the micro-USB side (photo: next to the HAT audio jack)  CHECK
 usbc_z = 19;              // centre height above the floor (HAT PCB top ~16.5 + half the connector)  CHECK
 usbc_w = 20;  usbc_h = 11;   // opening for the plug body with its strain relief (overmold ~17 x 9), not just the port
@@ -53,9 +53,9 @@ module base() {
             // lid screw posts in the corners (M3)
             for (i=[wall+3.2, ox-wall-3.2], j=[wall+3.2, oy-wall-3.2]) translate([i, j, 0]) cylinder(d=7, h=stand+inner_h-3);
             // wall ears (screw holes)
-            for (s=[-1, 1]) translate([ox/2 + s*(ox/2), ear_y, 0]) difference() {
-                hull() { translate([s*(ear_len - 7), 0, 0]) cylinder(d=14, h=ear_t); translate([-s*3, 0, 0]) cylinder(d=14, h=ear_t); }
-                translate([s > 0 ? -20 : wall, -10, -1]) cube([20 - wall, 20, ear_t + 2]);   // nothing of the ear inside the box (it stuck out on the floor)
+            for (x=[ear_x, ox - ear_x]) translate([x, oy, 0]) difference() {   // two ears on the BACK wall, the only side without cables
+                hull() { translate([0, ear_len - 7, 0]) cylinder(d=14, h=ear_t); translate([0, -3, 0]) cylinder(d=14, h=ear_t); }
+                translate([-10, -20, -1]) cube([20, 20 - wall, ear_t + 2]);   // nothing of the ear inside the box
             }
         }
         // Pi standoff screw pilot holes (M2.5 self tapping)
@@ -63,7 +63,7 @@ module base() {
         // lid screw pilot holes (M3)
         for (i=[wall+3.2, ox-wall-3.2], j=[wall+3.2, oy-wall-3.2]) translate([i, j, 4]) cylinder(d=2.6, h=stand+inner_h);
         // ear holes (screw head 8 mm countersunk)
-        for (s=[-1, 1]) translate([ox/2 + s*(ox/2 + ear_len/2), ear_y, -0.1]) { cylinder(d=ear_hole, h=4); translate([0,0,1.2]) cylinder(d1=ear_hole, d2=9, h=1.9); }
+        for (x=[ear_x, ox - ear_x]) translate([x, oy + ear_len/2, -0.1]) { cylinder(d=ear_hole, h=4); translate([0,0,1.2]) cylinder(d1=ear_hole, d2=9, h=1.9); }
         // keyhole slots in the floor for two screws (hang on the wall first)
         for (j=[oy*0.28, oy*0.72]) translate([ox/2, j, -0.1]) hull() { cylinder(d=4.5, h=4); translate([0, 0, 0]) cylinder(d=4.5, h=4); }
         // ---- port windows (Pi 3B layout) ----
