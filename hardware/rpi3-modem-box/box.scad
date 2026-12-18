@@ -26,7 +26,7 @@ usbc_y = 40;              // modem USB-C: position along the USB/Ethernet end wa
 usbc_z = 19;              // centre height above the floor (HAT PCB top ~16.5 + half the connector)  CHECK
 usbc_w = 20;  usbc_h = 11;   // opening for the plug body with its strain relief (overmold ~17 x 9), not just the port
 usbc_wall = "front";      // "front" = long side with the micro-USB / HDMI (usbc_x), "back" = the opposite long side (usbc_x), "end" = USB/Ethernet end wall (usbc_y)
-usbc_x = 71;              // used with usbc_wall = "back": position from the SD end
+usbc_x = 55;              // used with usbc_wall = "back": position from the SD end
 $fn = 40;
 
 module rrect(x, y, h, r=3) { hull() for (i=[r, x-r], j=[r, y-r]) translate([i, j, 0]) cylinder(r=r, h=h); }
