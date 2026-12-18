@@ -25,8 +25,8 @@ ear_y = 22;               // ear position along the side (mm from the micro-USB 
 usbc_y = 40;              // modem USB-C: position along the USB/Ethernet end wall from the micro-USB side (photo: next to the HAT audio jack)  CHECK
 usbc_z = 19;              // centre height above the floor (HAT PCB top ~16.5 + half the connector)  CHECK
 usbc_w = 20;  usbc_h = 11;   // opening for the plug body with its strain relief (overmold ~17 x 9), not just the port
-usbc_wall = "end";       // "end" = USB/Ethernet end wall (usbc_y), "back" = the long wall away from the micro-USB side (usbc_x)
-usbc_x = 62;              // used with usbc_wall = "back": position from the SD end
+usbc_wall = "front";      // "front" = long side with the micro-USB / HDMI (usbc_x), "back" = the opposite long side (usbc_x), "end" = USB/Ethernet end wall (usbc_y)
+usbc_x = 71;              // used with usbc_wall = "back": position from the SD end
 $fn = 40;
 
 module rrect(x, y, h, r=3) { hull() for (i=[r, x-r], j=[r, y-r]) translate([i, j, 0]) cylinder(r=r, h=h); }
@@ -61,7 +61,7 @@ module base() {
         // ---- port windows (Pi 3B layout) ----
         at_pi() {
             // USB x2 + Ethernet on the right short wall (x = 85)
-            translate([pi_w - 1, 29 - 7.2, pcb_top - 0.5]) cube([wall + gap + 2, (47 - 29) + 14.4, 16.5]);   // one opening for both USB ports (no bar between them)
+            for (y=[29, 47]) translate([pi_w - 1, y - 7.2, pcb_top - 0.5]) cube([wall + gap + 2, 14.4, 16.5]);   // one window per USB stack, the bar between them stays
             translate([pi_w - 1, 10.25 - 8.2, pcb_top - 0.5]) cube([wall + gap + 2, 16.4, 14]);
             // SD card on the left short wall
             translate([-wall - gap - 1, 28 - 7, stand - 1]) cube([wall + gap + 2, 14, 4.5]);
@@ -73,6 +73,8 @@ module base() {
         // USB-C cable opening for the modem HAT (plug body + strain relief must pass)
         if (usbc_wall == "end")
             at_pi() translate([pi_w - 1, usbc_y, usbc_z]) rotate([0, 90, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([0, d, 0]) cylinder(d=usbc_h, h=wall + gap + 2);
+        else if (usbc_wall == "front")
+            at_pi() translate([usbc_x, -wall - gap - pad_y - 1, usbc_z]) rotate([-90, 0, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([d, 0, 0]) cylinder(d=usbc_h, h=wall + gap + pad_y + 2);
         else
             at_pi() translate([usbc_x, pi_d + gap + pad_y - 1, usbc_z]) rotate([-90, 0, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([d, 0, 0]) cylinder(d=usbc_h, h=wall + gap + pad_y + 2);
         // SMA holes (GPS, LTE) in the SD-end wall, D-shaped flat
