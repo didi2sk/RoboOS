@@ -73,7 +73,7 @@ module base() {
             // micro-USB power, HDMI, audio on the bottom long wall (y = 0)
             translate([10.6, 1, pcb_top - 0.5]) rotate([90, 0, 0]) linear_extrude(wall + gap + pad_y + 2) hdmi_shape(micro_w, micro_h, micro_c);   // micro-USB plug opening (trapezoid, cut bottom corners)
             translate([32, 1, pcb_top - 0.5]) rotate([90, 0, 0]) linear_extrude(wall + gap + pad_y + 2) hdmi_shape(hdmi_w, hdmi_h, hdmi_c);   // HDMI plug opening
-            translate([53.5, -wall - gap - pad_y - 1, pcb_top + 3]) rotate([-90, 0, 0]) cylinder(d=8, h=wall + gap + pad_y + 2);
+            translate([53.5, -wall - gap - pad_y - 1, pcb_top + 3]) rotate([-90, 0, 0]) cylinder(d=7, h=wall + gap + pad_y + 2);
         }
         // USB-C cable opening for the modem HAT (plug body + strain relief must pass)
         if (usbc_wall == "end")
