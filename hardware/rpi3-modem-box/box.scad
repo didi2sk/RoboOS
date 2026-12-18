@@ -25,7 +25,7 @@ ear_x = 22;               // the two ears sit on the back wall, this far from th
 usbc_y = 40;              // modem USB-C: position along the USB/Ethernet end wall from the micro-USB side (photo: next to the HAT audio jack)  CHECK
 usbc_z = 21;              // centre height above the floor (HAT PCB top ~16.5 + half the connector)  CHECK
 sim_x = 14;  sim_z = 17.5;  sim_w = 15;  sim_h = 7;   // SIM card window in the front wall (x from the SD end, z centre)  CHECK where the SIM slot of your HAT is
-usbc_w = 20;  usbc_h = 11;   // opening for the plug body with its strain relief (overmold ~17 x 9), not just the port
+usbc_w = 15;  usbc_h = 9;     // opening for a normal USB-C plug (body ~12 x 6.5, with a strain relief up to ~14 x 8)
 usbc_wall = "front";      // "front" = long side with the micro-USB / HDMI (usbc_x), "back" = the opposite long side (usbc_x), "end" = USB/Ethernet end wall (usbc_y)
 usbc_x = 55;              // used with usbc_wall = "back": position from the SD end
 $fn = 40;
