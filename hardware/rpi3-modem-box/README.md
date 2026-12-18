@@ -8,4 +8,4 @@ Parametric OpenSCAD design (`box.scad`) with ready STLs (`box-base.stl`, `box-li
 - Print in PETG or ASA, 0.2 mm layers, no supports. Use SMA panel (bulkhead) pigtails: u.FL to SMA, thread 6.2-6.4 mm with a flat.
 
 Values marked `CHECK` in `box.scad` (box height, USB-C position and height, SMA hole size, LED/SIM window) are estimates:
-measure your HAT and adjust `usbc_y`, `usbc_z`, `usbc_wall` ("end" or "back"), `inner_h`, `sma_d` before printing. Use `part = "both"` to preview.
+measure your HAT and adjust `usbc_y`, `usbc_z`, `usbc_wall` ("end" or "back"), `ear_y`, `inner_h`, `sma_d` before printing. Use `part = "both"` to preview.
