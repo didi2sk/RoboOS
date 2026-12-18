@@ -34,6 +34,7 @@ module rrect(x, y, h, r=3) { hull() for (i=[r, x-r], j=[r, y-r]) translate([i, j
 // position of the Pi board origin (SD end = x 0, micro-USB side = y 0) inside the box
 // HDMI type A outline (flat top, the two bottom corners cut at 45 deg) - the port is 14.5 x 5.5, the plug body ~ 21 x 11 so the opening has some play
 hdmi_w = 21; hdmi_h = 10.5; hdmi_c = 3.5;
+micro_w = 12.5; micro_h = 7.5; micro_c = 2.2;   // micro-B port is ~ 8 x 3, the plug body ~ 11 x 7
 module hdmi_shape(w, h, c) polygon([[-w/2 + c, 0], [w/2 - c, 0], [w/2, c], [w/2, h], [-w/2, h], [-w/2, c]]);
 
 module at_pi() translate([wall + gap, wall + gap + pad_y, 0]) children();
@@ -70,7 +71,7 @@ module base() {
             // SD card on the left short wall
             translate([-wall - gap - 1, 28 - 7, stand - 1]) cube([wall + gap + 2, 14, 4.5]);
             // micro-USB power, HDMI, audio on the bottom long wall (y = 0)
-            translate([10.6 - 7, -wall - gap - pad_y - 1, pcb_top - 1]) cube([14, wall + gap + pad_y + 2, 8]); // micro-USB port
+            translate([10.6, 1, pcb_top - 0.5]) rotate([90, 0, 0]) linear_extrude(wall + gap + pad_y + 2) hdmi_shape(micro_w, micro_h, micro_c);   // micro-USB plug opening (trapezoid, cut bottom corners)
             translate([32, 1, pcb_top - 0.5]) rotate([90, 0, 0]) linear_extrude(wall + gap + pad_y + 2) hdmi_shape(hdmi_w, hdmi_h, hdmi_c);   // HDMI plug opening
             translate([53.5, -wall - gap - pad_y - 1, pcb_top + 3]) rotate([-90, 0, 0]) cylinder(d=8, h=wall + gap + pad_y + 2);
         }
