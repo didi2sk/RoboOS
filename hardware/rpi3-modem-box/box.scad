@@ -24,7 +24,6 @@ ear_t = floor_t;          // ear thickness = the floor (flat on the wall)
 ear_x = 22;               // the two ears sit on the back wall, this far from the left / right end
 usbc_y = 40;              // modem USB-C: position along the USB/Ethernet end wall from the micro-USB side (photo: next to the HAT audio jack)  CHECK
 usbc_z = 21;              // centre height above the floor (HAT PCB top ~16.5 + half the connector)  CHECK
-sim_x = 14;  sim_z = 17.5;  sim_w = 15;  sim_h = 7;   // SIM card window in the front wall (x from the SD end, z centre)  CHECK where the SIM slot of your HAT is
 usbc_w = 15;  usbc_h = 9;     // opening for a normal USB-C plug (body ~12 x 6.5, with a strain relief up to ~14 x 8)
 usbc_wall = "front";      // "front" = long side with the micro-USB / HDMI (usbc_x), "back" = the opposite long side (usbc_x), "end" = USB/Ethernet end wall (usbc_y)
 usbc_x = 55;              // used with usbc_wall = "back": position from the SD end
@@ -35,7 +34,7 @@ module rrect(x, y, h, r=3) { hull() for (i=[r, x-r], j=[r, y-r]) translate([i, j
 // position of the Pi board origin (SD end = x 0, micro-USB side = y 0) inside the box
 // HDMI type A outline (flat top, the two bottom corners cut at 45 deg) - the port is 14.5 x 5.5, the plug body ~ 21 x 11 so the opening has some play
 hdmi_w = 21; hdmi_h = 10.5; hdmi_c = 3.5;
-micro_w = 12.5; micro_h = 7.5; micro_c = 2.2;   // micro-B port is ~ 8 x 3, the plug body ~ 11 x 7
+micro_w = 11.0; micro_h = 7.5; micro_c = 2.2;   // micro-B port is ~ 8 x 3, the plug body ~ 11 x 7
 module hdmi_shape(w, h, c) polygon([[-w/2 + c, 0], [w/2 - c, 0], [w/2, c], [w/2, h], [-w/2, h], [-w/2, c]]);
 
 module at_pi() translate([wall + gap, wall + gap + pad_y, 0]) children();
@@ -52,7 +51,7 @@ module base() {
             // standoffs
             at_pi() for (i=[3.5, 3.5+hole_x], j=[3.5, 3.5+hole_y]) translate([i, j, 0]) cylinder(d=6, h=stand);
             // lid screw posts in the corners (M3)
-            for (i=[wall+3.2, ox-wall-3.2], j=[wall+3.2, oy-wall-3.2]) translate([i, j, 0]) cylinder(d=7, h=stand+inner_h-3);
+            for (i=[wall+3.2, ox-wall-3.2], j=[wall+3.2, oy-wall-3.2]) translate([i, j, 0]) cylinder(d=6, h=stand+inner_h-3);
             // wall ears (screw holes)
             for (x=[ear_x, ox - ear_x], sd=[0, 1]) translate([x, sd ? oy : 0, 0]) mirror([0, sd ? 0 : 1, 0]) difference() {   // ears on the front and the back wall
                 hull() { translate([0, ear_len - 7, 0]) cylinder(d=14, h=ear_t); translate([0, -3, 0]) cylinder(d=14, h=ear_t); }
@@ -75,8 +74,6 @@ module base() {
             // SD card on the left short wall
             translate([-wall - gap - 1, 28 - 7, stand - 1]) cube([wall + gap + 2, 14, 4.5]);
             // micro-USB power, HDMI, audio on the bottom long wall (y = 0)
-            // SIM card access window (front wall, at the height of the modem HAT)
-            translate([sim_x, -wall - gap - pad_y - 1, sim_z]) rotate([-90, 0, 0]) hull() for (d=[-(sim_w-sim_h)/2, (sim_w-sim_h)/2]) translate([d, 0, 0]) cylinder(d=sim_h, h=wall + gap + pad_y + 2);
             translate([10.6, 1, pcb_top - 0.5]) rotate([90, 0, 0]) linear_extrude(wall + gap + pad_y + 2) hdmi_shape(micro_w, micro_h, micro_c);   // micro-USB plug opening (trapezoid, cut bottom corners)
             translate([32, 1, pcb_top - 0.5]) rotate([90, 0, 0]) linear_extrude(wall + gap + pad_y + 2) hdmi_shape(hdmi_w, hdmi_h, hdmi_c);   // HDMI plug opening
             translate([53.5, -wall - gap - pad_y - 1, pcb_top + 3]) rotate([-90, 0, 0]) cylinder(d=7, h=wall + gap + pad_y + 2);
