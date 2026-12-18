@@ -13,10 +13,10 @@ ix = pi_w + 2*gap;  iy = pi_d + 2*gap;
 ox = ix + 2*wall;   oy = iy + 2*wall;
 pcb_top = stand + 1.4;    // z of the Pi PCB top
 sma_d  = 6.5;             // SMA panel connector thread hole (typical 6.2-6.4 + flat)  CHECK
-sma_x  = [22, 44];        // positions along the top wall (GPS, LTE) from the SD end
-sma_z  = 28;
+sma_y  = [34, 49];        // SMA holes in the SD-end wall (GPS, LTE) - the u.FL connectors of the HAT are at that end (photo)
+sma_z  = 26;
 ear_hole = 4.5;
-usbc_x = 70;              // modem USB-C opening: position along the top wall from the SD end  CHECK on your HAT
+usbc_y = 40;              // modem USB-C: position along the USB/Ethernet end wall from the micro-USB side (photo: next to the HAT audio jack)  CHECK
 usbc_z = 19;              // centre height above the floor (HAT PCB top ~16.5 + half the connector)  CHECK
 usbc_w = 13;  usbc_h = 7.5;  // opening for the plug body (overmold), not just the port
 $fn = 40;
@@ -58,15 +58,15 @@ module base() {
             // SD card on the left short wall
             translate([-wall - gap - 1, 28 - 7, stand - 1]) cube([wall + gap + 2, 14, 4.5]);
             // micro-USB power, HDMI, audio on the bottom long wall (y = 0)
-            translate([10.6 - 5.5, -wall - gap - 1, pcb_top - 0.5]) cube([11, wall + gap + 2, 5]);
-            translate([32 - 8.5, -wall - gap - 1, pcb_top - 0.5]) cube([17, wall + gap + 2, 8.5]);
+            translate([10.6 - 7, -wall - gap - 1, pcb_top - 1]) cube([14, wall + gap + 2, 8]); // micro-USB port
+            translate([32 - 11, -wall - gap - 1, pcb_top - 1]) cube([22, wall + gap + 2, 12]);   // HDMI plug body
             translate([53.5, -wall - gap - 1, pcb_top + 3]) rotate([-90, 0, 0]) cylinder(d=8, h=wall + gap + 2);
         }
-        // USB-C cable opening for the modem HAT (top long wall)
-        translate([wall + usbc_x, oy - wall - 0.1, usbc_z]) rotate([-90, 0, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([d, 0, 0]) cylinder(d=usbc_h, h=wall + 0.2);
-        // SMA holes in the top long wall (GPS, LTE) - D-shaped flat on both sides
-        for (x=sma_x) translate([wall + x, oy - wall - 0.1, sma_z]) rotate([-90, 0, 0]) intersection() {
-            cylinder(d=sma_d, h=wall + 0.2); translate([-sma_d/2, -2.95, 0]) cube([sma_d, 5.9, wall + 0.2]); }
+        // USB-C cable opening for the modem HAT: in the USB/Ethernet end wall, above the Pi ports (photo)
+        at_pi() translate([pi_w - 1, usbc_y, usbc_z]) rotate([0, 90, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([0, d, 0]) cylinder(d=usbc_h, h=wall + gap + 2);
+        // SMA holes (GPS, LTE) in the SD-end wall, D-shaped flat
+        for (y=sma_y) translate([-0.1, wall + gap + y, sma_z]) rotate([0, 90, 0]) intersection() {
+            cylinder(d=sma_d, h=wall + 0.2); translate([-2.95, -sma_d/2, 0]) cube([5.9, sma_d, wall + 0.2]); }
     }
 }
 
