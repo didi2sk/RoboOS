@@ -95,7 +95,8 @@ module base() {
             at_pi() translate([usbc_x, pi_d + gap + pad_back - 1, usbc_z]) rotate([-90, 0, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([d, 0, 0]) cylinder(d=usbc_h, h=wall + gap + 2);
         // SMA holes (GPS, LTE) in the SD-end wall, D-shaped flat
         for (y=sma_y) translate([-0.1, wall + gap + y, sma_z]) rotate([0, 90, 0]) intersection() {
-            cylinder(d=sma_d, h=wall + 0.2); translate([-2.95, -sma_d/2, 0]) cube([5.9, sma_d, wall + 0.2]); }
+            hull() for (d=[-0.2, 0.2]) translate([d, 0, 0]) cylinder(d=sma_d, h=wall + 0.2);   // 0.4 mm taller (vertical oval): printed holes shrink
+            translate([-3.15, -sma_d/2 - 0.1, 0]) cube([6.3, sma_d + 0.2, wall + 0.2]); }
     }
 }
 
