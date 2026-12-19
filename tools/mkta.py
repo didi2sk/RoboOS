@@ -18,7 +18,9 @@ ROOTS = ["ISRG_Root_X1", "ISRG_Root_X2", "DigiCert_Global_Root_CA", "DigiCert_Gl
          "DigiCert_TLS_RSA4096_Root_G5", "DigiCert_TLS_ECC_P384_Root_G5", "SSL.com_TLS_RSA_Root_CA_2022",
          "SSL.com_TLS_ECC_Root_CA_2022", "SSL.com_Root_Certification_Authority_RSA", "SSL.com_Root_Certification_Authority_ECC",
          "Certainly_Root_R1", "Certainly_Root_E1", "Microsoft_RSA_Root_Certificate_Authority_2017",
-         "Microsoft_ECC_Root_Certificate_Authority_2017", "IdenTrust_Commercial_Root_CA_1"]
+         "Microsoft_ECC_Root_Certificate_Authority_2017", "IdenTrust_Commercial_Root_CA_1",
+         # 0.193: Telegram (api.telegram.org) and many mail servers: Go Daddy / Starfield
+         "Go_Daddy_Root_Certificate_Authority_-_G2", "Starfield_Root_Certificate_Authority_-_G2", "Starfield_Services_Root_Certificate_Authority_-_G2"]
 d = sys.argv[1] if len(sys.argv) > 1 else "/etc/ssl/certs"
 out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "ta_roots.h")
 

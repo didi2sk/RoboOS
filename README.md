@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.192**
+Current version: **0.193**
 
 ## Supported boards
 
@@ -579,6 +579,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.190: hang up works at once - the `ATH` used to wait in the queue behind a running dial job (up to 20 s), so a test call from `/modem`, `modem hangup` or MQTT `set/hangup` could not be stopped; now any dial still queued is dropped and a running one is replaced by `ATH` immediately.
 0.191: hang up of a voice call now sends `AT+CHUP` first (SIMCom LTE modules such as the A7670E end a voice call only with it, `ATH` is for data calls), then `ATH`; the web command queue (`/modem` buttons) no longer re-enters itself - the command is taken out of the queue before it runs (a possible freeze).
 0.192: `doorbell topic end <topic> [payload]` - an MQTT message sent after the gong has finished (with `topic ring` at the start it ducks and restores music on a shared speaker); wiring for one amplifier with several sources (resistor mixer, PCM5102, no relay) in the doorbell section.
+0.193: `notify` - Telegram bot + e-mail sent directly to the recipient's MX server (own DNS MX query, SMTP with STARTTLS, or a relay with a login) for alarm / arm / disarm / doorbell events (`notify telegram|mail|test|mx|send`, /NOTIFY.TXT, `/status` row). Also fixed: only 23 of the built-in root certificates were loaded for HTTPS (now 29, plus Go Daddy / Starfield).
 
 0.185: `intercom rec` normalises the recording (removes the DC offset, scales the peak to ~80 %, at most x64 extra; recordings under 0.5 % are left alone as pure noise; `raw` as the last word turns it off) and the microphone gain goes up to 256 (was 64; the sample is now computed from the full 24 bits, so high gain keeps its precision). Owner: the first recording from the INMP441 was quiet - the microphone itself **works on the Pi 3B+**.
 
@@ -1009,6 +1010,35 @@ Pi's pins (over 3.3 V). Either remove those two resistors (usually 4.7k, next to
 an I2C level shifter; powered from 3.3 V the text is often too faint. OLED modules are 3.3 V parts - fine.
 The contrast trimmer on the LCD backpack must be turned until the text shows. **Not yet tested on hardware** (only the PC test
 `tools/test_display.c`, which plays the three chips).
+
+### Telegram and e-mail messages (0.193)
+
+`notify` sends a short message to your phone when the alarm goes off, is armed / disarmed or the doorbell rings.
+Two channels, both optional, both go out over your own network (no cloud account of ours):
+
+- **Telegram bot:** make a bot with @BotFather (you get a token), write one message to it, find your chat id (for example with @userinfobot).
+- **E-mail, sent directly to the recipient's server:** RoboOS looks up the MX record of the address' domain (its own DNS query - lwIP has none),
+  connects to that mail server on port 25, uses STARTTLS when it is offered and delivers the message itself. No provider account, no password.
+
+```
+notify telegram <bot token> <chat id>      (more chats: notify chat add <id>)
+notify mail from robo@your-domain.example
+notify mail to add me@gmail.com            (up to 4 addresses)
+notify on
+notify test                                (sends a message now and shows every step; also: notify test telegram|mail)
+notify mx gmail.com                        (just the MX lookup)
+notify event arm on|off                    (alarm / arm / disarm / ring / other; alarm and ring are on)
+notify send <text>                         (queue any text like an event)
+```
+
+What to know about direct delivery: many internet providers block outgoing port 25, and big mailboxes (Gmail, Outlook) often refuse a message from
+a home address without a reverse DNS name / SPF record, or put it in the spam folder. `notify test` prints the server's answer. Then either use your own
+mail server in the LAN (`notify mail relay 192.168.1.10:25`), or a relay with a login (`notify mail relay smtp.example.com:587 user password` - the
+password is only sent over TLS), or just rely on Telegram. `notify mail helo <name>` sets the name in EHLO (default: the board's address in brackets).
+The certificate of a mail server is not checked (a self-signed one is normal there); the Telegram certificate is checked
+(`notify telegram insecure on` skips that). The bot token and a relay password are kept in plain text in `/NOTIFY.TXT`, like the alarm code.
+A message that cannot be delivered is tried 3 times (after 30 s and 2 min); sending runs on core 0 and takes a few seconds, the siren
+and the alarm logic keep running. The `/status` page has a row for it. QEMU test: `tools/qemu_notify_test.py` (fake DNS, SMTP with STARTTLS, Telegram).
 
 ### AI: questions to Claude (0.56)
 

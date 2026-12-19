@@ -257,6 +257,7 @@ static void ring(void)
     if (now) clock_format(last_when, now, 0); else scopy(last_when, "(no clock)", sizeof(last_when));
     con_color(COL_CYAN); kprintf("\n[DOORBELL] ring %s\n", last_when); con_color(COL_DEFAULT);
     led(1, 0);
+    notify_event(5, "doorbell ring");                       /* 0.193: Telegram / e-mail */
     own_topic(ring_topic, ring_payload);                  /* at once, before the photo (as the old program) */
     int send = use_mqtt && mqtt_connected();
     int r = camera_take(photo, send, last_photo);         /* first, the visitor faces the button now */

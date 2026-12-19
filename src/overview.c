@@ -87,6 +87,7 @@ int status_page(char *dst, int max)
       if (now) { char tb[32]; clock_format(tb, now, 0); row("Clock", S_ON, tb, 0); (void)h; }
       else row("Clock", S_WARN, "not set (NTP needs the network)", 0); }
     { int hue = hue_enabled(); rowk("Alexa lights (Hue)", hue ? S_ON : S_OFF, hue ? "pretends to be a Hue bridge" : "'hue on'", "/hue", "hue", 0); }
+    { char nb[60]; int nok = notify_info(nb, sizeof(nb)); row("Telegram / e-mail", nok ? S_ON : S_OFF, nb, 0); }
     { char pb[100]; broker_info(pb, sizeof(pb)); rowk("MQTT broker (built in)", broker_on() ? S_ON : S_OFF, broker_on() ? pb : "'broker on'", 0, "broker", 0); }
     { char pb[100]; pca_info(pb, sizeof(pb)); rowk("Servo / PWM board (PCA9685)", !pca_enabled() ? S_OFF : pca_present() ? S_ON : S_WARN, pca_enabled() ? pb : "'pca on'", "/pca", "pca", 0); }
     { char pb[200]; int pi = pco_info(pb, sizeof(pb)); row("Monitoring centre (PCO)", pi ? S_ON : S_OFF, pi ? pb : "off", 0); }

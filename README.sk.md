@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.192**
+Aktuálna verzia: **0.193**
 
 ## Podporované dosky
 
@@ -575,6 +575,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.190: položenie hovoru funguje okamžite - `ATH` čakal vo fronte za bežiacim vytáčaním (až 20 s), takže testovací hovor z `/modem`, `modem hangup` alebo MQTT `set/hangup` sa nedal zastaviť; teraz sa čakajúce vytáčania zahodia a bežiace sa nahradí `ATH` hneď.
 0.191: položenie hlasového hovoru teraz posiela najprv `AT+CHUP` (LTE moduly SIMCom ako A7670E ukončia hlasový hovor len ním, `ATH` je pre dátové hovory), potom `ATH`; webová fronta príkazov (tlačidlá `/modem`) sa už nevolá sama do seba - príkaz sa vyberie z fronty pred spustením (možné zamrznutie).
 0.192: `doorbell topic end <topic> [payload]` - MQTT správa po dohraní gongu (spolu s `topic ring` na začiatku stlmí a vráti hudbu na spoločnom reproduktore); zapojenie jedného zosilňovača s viacerými zdrojmi (rezistorový mixér, PCM5102, bez relé) v sekcii zvončeka.
+0.193: `notify` - Telegram bot + e-mail posielaný priamo na MX server príjemcu (vlastný DNS dotaz na MX, SMTP so STARTTLS, alebo relay s prihlásením) pre udalosti alarmu / zapnutie / vypnutie / zvonček (`notify telegram|mail|test|mx|send`, /NOTIFY.TXT, riadok na `/status`). Opravené: pre HTTPS sa nahrávalo len 23 vstavaných koreňových certifikátov (teraz 29, pribudli Go Daddy / Starfield).
 
 0.185: `intercom rec` normalizuje nahrávku (odstráni DC offset, špičku zosilní na ~80 %, najviac ×64 navyše; nahrávky pod 0,5 % ostanú nedotknuté, je to len šum; `raw` ako posledné slovo normalizáciu vypne) a zisk mikrofónu ide až do 256 (bolo 64; vzorka sa počíta z plných 24 bitov, takže vysoký zisk nestráca presnosť). Majiteľ: prvá nahrávka z INMP441 bola tichá - mikrofón samotný **funguje na Pi 3B+**.
 
@@ -1000,6 +1001,34 @@ modul má vlastné pull-upy na SDA/SCL k svojmu napájaniu - pri 5 V dajú na pi
 pri napájaní z 3,3 V býva text príliš slabý. OLED moduly sú na 3,3 V - v poriadku.
 Trimrom kontrastu na LCD module treba otočiť, kým sa text neukáže. **Na hardvéri ešte neotestované** (len PC test `tools/test_display.c`,
 ktorý hrá všetky tri čipy).
+
+### Správy na Telegram a e-mail (0.193)
+
+`notify` pošle krátku správu na telefón, keď alarm spustí sirénu, keď sa zapne / vypne, alebo keď zazvoní zvonček.
+Dva kanály, oba voliteľné, obe idú cez tvoju vlastnú sieť (žiadny náš cloud):
+
+- **Telegram bot:** vyrob bota cez @BotFather (dostaneš token), napíš mu jednu správu a zisti svoje chat id (napríklad cez @userinfobot).
+- **E-mail priamo na server príjemcu:** RoboOS si vyhľadá MX záznam domény adresy (vlastný DNS dotaz - lwIP ho nemá), pripojí sa na ten poštový server
+  na porte 25, použije STARTTLS ak ho ponúka a správu doručí sám. Žiadny účet u poskytovateľa, žiadne heslo.
+
+```
+notify telegram <token bota> <chat id>     (ďalšie chaty: notify chat add <id>)
+notify mail from robo@tvoja-domena.sk
+notify mail to add ja@gmail.com            (až 4 adresy)
+notify on
+notify test                                (pošle správu hneď a ukáže každý krok; aj: notify test telegram|mail)
+notify mx gmail.com                        (len vyhľadanie MX)
+notify event arm on|off                    (alarm / arm / disarm / ring / other; alarm a ring sú zapnuté)
+notify send <text>                         (zaradí ľubovoľný text ako udalosť)
+```
+
+Čo treba vedieť o priamom doručovaní: mnohí poskytovatelia blokujú odchádzajúci port 25 a veľké schránky (Gmail, Outlook) často odmietnu správu z domácej
+adresy bez reverzného DNS mena / SPF záznamu, alebo ju dajú do spamu. `notify test` vypíše odpoveď servera. Potom použi vlastný poštový server v LAN
+(`notify mail relay 192.168.1.10:25`), alebo relay s prihlásením (`notify mail relay smtp.example.com:587 user heslo` - heslo ide len cez TLS), alebo
+spoľahni sa na Telegram. `notify mail helo <meno>` nastaví meno v EHLO (predvolene adresa dosky v hranatých zátvorkách). Certifikát poštového servera sa
+nekontroluje (samopodpísaný je tam bežný); certifikát Telegramu sa kontroluje (`notify telegram insecure on` to vypne). Token bota a heslo relay sú v
+`/NOTIFY.TXT` v čistom texte, ako kód alarmu. Nedoručená správa sa skúša 3-krát (po 30 s a 2 min); odosielanie beží na jadre 0 a trvá pár sekúnd, siréna
+a logika alarmu bežia ďalej. Stránka `/status` na to má riadok. Test v QEMU: `tools/qemu_notify_test.py` (falošný DNS, SMTP so STARTTLS, Telegram).
 
 ### AI: otázky pre Claude (0.56)
 

@@ -16,7 +16,7 @@ static int stop_key(void) { return con_break(); }   /* Ctrl+C; other keys stay t
 
 /* ---------------- the extra CA from /TLS/CA.PEM ---------------- */
 
-static br_x509_trust_anchor tas[24];
+static br_x509_trust_anchor tas[48];
 static int ntas;
 static u8 ca_dn[512], ca_key[600];
 
@@ -32,7 +32,7 @@ static void dn_dest(void *ctx, const void *src, size_t len) { pem_dest(ctx, src,
 static void load_cas(void)
 {
     ntas = 0;
-    for (u32 i = 0; i < sizeof(ta_roots) / sizeof(ta_roots[0]) && ntas < 23; i++) tas[ntas++] = ta_roots[i];
+    for (u32 i = 0; i < sizeof(ta_roots) / sizeof(ta_roots[0]) && ntas < 46; i++) tas[ntas++] = ta_roots[i];
     struct fat_file f;
     static u8 pem[4096], der[2048];
     if (!fat_mounted() || fat_open("/TLS/CA.PEM", &f) || f.is_dir || f.size >= sizeof(pem)) return;
@@ -93,6 +93,31 @@ static const br_x509_pkey *nc_get_pkey(const br_x509_class *const *c, unsigned *
 static const br_x509_class noch_class = {
     sizeof(br_x509_class *), nc_start_chain, nc_start_cert, nc_append, nc_end_cert, nc_end_chain, nc_get_pkey
 };
+
+/* ---------------- "accept anything" X.509: only the key of the first certificate is decoded (0.193, STARTTLS to mail servers:
+ * self-signed, expired or wrong-name certificates are the normal case there; the line is encrypted, nothing more) ---------------- */
+static br_x509_decoder_context lax_dc;
+static int lax_n;
+static const br_x509_class *lax_vt;
+static void lx_start_chain(const br_x509_class **c, const char *sn) { (void)c; (void)sn; lax_n = 0; }
+static void lx_start_cert(const br_x509_class **c, uint32_t l) { (void)c; (void)l; if (lax_n == 0) br_x509_decoder_init(&lax_dc, 0, 0); }
+static void lx_append(const br_x509_class **c, const unsigned char *b, size_t l) { (void)c; if (lax_n == 0) br_x509_decoder_push(&lax_dc, b, l); }
+static void lx_end_cert(const br_x509_class **c) { (void)c; lax_n++; }
+static unsigned lx_end_chain(const br_x509_class **c)
+{
+    (void)c;
+    if (lax_n == 0) return BR_ERR_X509_EMPTY_CHAIN;
+    int e = br_x509_decoder_last_error(&lax_dc);
+    if (e) return (unsigned)e;
+    return br_x509_decoder_get_pkey(&lax_dc) ? 0 : BR_ERR_X509_UNSUPPORTED;
+}
+static const br_x509_pkey *lx_get_pkey(const br_x509_class *const *c, unsigned *u)
+{
+    (void)c;
+    if (u) *u = BR_KEYTYPE_KEYX | BR_KEYTYPE_SIGN;
+    return br_x509_decoder_get_pkey(&lax_dc);
+}
+static const br_x509_class lax_class = { sizeof(br_x509_class *), lx_start_chain, lx_start_cert, lx_append, lx_end_cert, lx_end_chain, lx_get_pkey };
 
 /* ---------------- one GET ---------------- */
 
@@ -352,3 +377,40 @@ long fetch_post(const char *url, const char *extra, const char *body, int blen,
     read_timeout = 20000000;
     return r;
 }
+
+/* POST like fetch_post, with an optional "no certificate check" (insecure != 0) - for a notification service whose CA is not in ta_roots */
+long fetch_post_ex(const char *url, const char *extra, const char *body, int blen,
+                   u8 *buf, u32 max, int *status, u32 timeout_s, int insecure)
+{
+    read_timeout = (u64)timeout_s * 1000000;
+    *status = 0;
+    trace = 0;
+    long r = fetch_core(url, extra, body, blen, buf, max, insecure, 1, status);
+    read_timeout = 20000000;
+    return r;
+}
+
+/* ---- TLS over a socket that is already open (mail.c STARTTLS, 0.193): like a mail server talking to a mail server,
+ * the certificate is NOT checked (most MX hosts have a self-signed or a name-mismatched one) - the line is encrypted only ---- */
+int fetch_tls_open(int h)
+{
+    sock_h = h; tls = 1; insecure_now = 1; trace = 0; got_raw = 0; t_start = timer_us();
+    read_timeout = 20000000;
+    u64 now = clock_now();
+    if (!now) now = 1767225600ULL;
+    br_ssl_client_init_full(&cc, &xm, tas, 0);
+    br_x509_minimal_set_time(&xm, (uint32_t)(now / 86400 + 719528), (uint32_t)(now % 86400));
+    lax_vt = &lax_class; br_ssl_engine_set_x509(&cc.eng, &lax_vt);
+    br_ssl_engine_set_buffer(&cc.eng, iobuf, sizeof(iobuf), 1);
+    u8 seed[32];
+    rng_bytes(seed, sizeof(seed));
+    br_ssl_engine_inject_entropy(&cc.eng, seed, sizeof(seed));
+    br_ssl_client_reset(&cc, 0, 0);
+    br_sslio_init(&ioc, &cc.eng, low_read, 0, low_write, 0);
+    return 0;
+}
+int fetch_tls_read(void *b, int n) { int r = br_sslio_read(&ioc, b, (size_t)n); return r < 0 ? -1 : r; }
+int fetch_tls_write(const void *b, int n) { if (br_sslio_write_all(&ioc, b, (size_t)n)) return -1; return br_sslio_flush(&ioc) == 0 ? n : -1; }
+int fetch_tls_error(void) { return br_ssl_engine_last_error(&cc.eng); }
+void fetch_tls_close(void) { tls = 0; }       /* no br_sslio_close: a server may close without close_notify (see the lessons) */
+void fetch_set_timeout(u32 s) { read_timeout = (u64)s * 1000000; }
