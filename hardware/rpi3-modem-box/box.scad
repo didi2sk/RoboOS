@@ -34,7 +34,7 @@ module rrect(x, y, h, r=3) { hull() for (i=[r, x-r], j=[r, y-r]) translate([i, j
 // position of the Pi board origin (SD end = x 0, micro-USB side = y 0) inside the box
 // HDMI type A outline (flat top, the two bottom corners cut at 45 deg) - the port is 14.5 x 5.5, the plug body ~ 21 x 11 so the opening has some play
 hdmi_w = 16; hdmi_h = 7.5; hdmi_c = 3.5;
-micro_w = 11.0; micro_h = 2.5; micro_c = 2.2;   // micro-B port is ~ 8 x 3, the plug body ~ 11 x 7
+micro_w = 11.0; micro_h = 3.5; micro_c = 2.2;   // micro-B port is ~ 8 x 3, the plug body ~ 11 x 7
 module hdmi_shape(w, h, c) polygon([[-w/2 + c, 0], [w/2 - c, 0], [w/2, c], [w/2, h], [-w/2, h], [-w/2, c]]);
 
 module at_pi() translate([wall + gap, wall + gap, 0]) children();
