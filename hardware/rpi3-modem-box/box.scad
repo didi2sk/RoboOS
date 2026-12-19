@@ -80,7 +80,7 @@ module base() {
             translate([pi_w - 1, 38.5, pcb_top - 0.5]) cube([wall + gap + 2, 54.2 - 38.5, 16.5]);   // USB stack 2
             translate([pi_w - 1, 10.25 - 8.2, pcb_top - 0.5]) cube([wall + gap + 2, 19.625 - 2.05, 14]);   // Ethernet
             // SD card on the left short wall
-            translate([-wall - gap - 1, 28 - 7, stand - 1]) cube([wall + gap + 2, 14, 4.5]);
+            translate([-wall - gap - 1, 28 - 9.5, floor_t]) cube([wall + gap + 2, 19, stand + 3.5 - floor_t]);   // open down to the floor, 5 mm wider than the card slot so the card can be handled
             // micro-USB power, HDMI, audio on the bottom long wall (y = 0)
             translate([10.6, 1, pcb_top - 0.5]) rotate([90, 0, 0]) linear_extrude(wall + gap + 2) hdmi_shape(micro_w, micro_h, micro_c);   // micro-USB plug opening (trapezoid, cut bottom corners)
             translate([32, 1, pcb_top - 0.5]) rotate([90, 0, 0]) linear_extrude(wall + gap + 2) hdmi_shape(hdmi_w, hdmi_h, hdmi_c);   // HDMI plug opening
