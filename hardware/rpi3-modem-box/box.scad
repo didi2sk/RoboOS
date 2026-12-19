@@ -10,7 +10,7 @@ hole_x = 58;  hole_y = 49; // mounting holes (from the SD end / the bottom edge,
 floor_t = 2;              // floor thickness
 stand_h = 3;              // standoff height above the floor (Pi solder points need ~2 mm; 2-3 mm is enough)
 stand  = floor_t + stand_h;  // z of the underside of the Pi PCB
-pad_back = 7;             // extra strip ONLY behind the Pi (GPIO side, no connectors there) for the two back lid screw posts
+pad_back = 10;            // extra strip behind the Pi (GPIO side, no connectors there)
 inner_h = 40;             // free height above the floor (Pi 1.4 + header 8.5 + HAT + antenna cable room)  CHECK
 ix = pi_w + 2*gap;  iy = pi_d + 2*gap + pad_back;
 ox = ix + 2*wall;   oy = iy + 2*wall;
@@ -39,10 +39,10 @@ module hdmi_shape(w, h, c) polygon([[-w/2 + c, 0], [w/2 - c, 0], [w/2, c], [w/2,
 
 module at_pi() translate([wall + gap, wall + gap, 0]) children();
 
-// lid screws (M3): two posts in the strip behind the Pi, two bosses on the OUTSIDE of the front wall (the Pi touches the front wall, so no room inside)
+// lid screws (M3): four bosses on the OUTSIDE of the front and back walls, full wall height
 fb_x = 4.2;  fb_y = -1;                 // front boss centre (y < 0 = half outside the wall)
-back_y = oy - wall - 3.5;
-screws_back  = [[wall + 3.2, back_y], [ox - wall - 3.2, back_y]];
+back_y = oy - fb_y;                     // back bosses mirror the front ones (half outside the back wall)
+screws_back  = [[fb_x, back_y], [ox - fb_x, back_y]];
 screws_front = [[fb_x, fb_y], [ox - fb_x, fb_y]];
 screws = concat(screws_back, screws_front);
 
@@ -58,7 +58,7 @@ module base() {
             // standoffs
             at_pi() for (i=[3.5, 3.5+hole_x], j=[3.5, 3.5+hole_y]) translate([i, j, 0]) cylinder(d=6, h=stand);
             // lid screw posts in the corners (M3)
-            for (p=screws) translate([p[0], p[1], 0]) cylinder(d=6, h=stand+inner_h-3);
+            for (p=screws) translate([p[0], p[1], 0]) cylinder(d=6, h=stand+inner_h);
             // wall ears (screw holes)
             for (x=[ear_x, ox - ear_x], sd=[0, 1]) translate([x, sd ? oy : 0, 0]) mirror([0, sd ? 0 : 1, 0]) difference() {   // ears on the front and the back wall
                 hull() { translate([0, ear_len - 7, 0]) cylinder(d=14, h=ear_t); translate([0, -3, 0]) cylinder(d=14, h=ear_t); }
@@ -75,9 +75,10 @@ module base() {
         for (j=[oy*0.28, oy*0.72]) translate([ox/2, j, -0.1]) hull() { cylinder(d=4.5, h=4); translate([0, 0, 0]) cylinder(d=4.5, h=4); }
         // ---- port windows (Pi 3B layout) ----
         at_pi() {
-            // USB x2 + Ethernet on the right short wall (x = 85)
-            for (y=[29, 47]) translate([pi_w - 1, y - 7.2, pcb_top - 0.5]) cube([wall + gap + 2, 14.4, 16.5]);   // one window per USB stack, the bar between them stays
-            translate([pi_w - 1, 10.25 - 8.2, pcb_top - 0.5]) cube([wall + gap + 2, 16.4, 14]);
+            // USB x2 + Ethernet on the right short wall (x = 85); the two bars between the windows are 1 mm narrower than before, same centres (20.125, 38)
+            translate([pi_w - 1, 20.625, pcb_top - 0.5]) cube([wall + gap + 2, 37.5 - 20.625, 16.5]);   // USB stack 1
+            translate([pi_w - 1, 38.5, pcb_top - 0.5]) cube([wall + gap + 2, 54.2 - 38.5, 16.5]);   // USB stack 2
+            translate([pi_w - 1, 10.25 - 8.2, pcb_top - 0.5]) cube([wall + gap + 2, 19.625 - 2.05, 14]);   // Ethernet
             // SD card on the left short wall
             translate([-wall - gap - 1, 28 - 7, stand - 1]) cube([wall + gap + 2, 14, 4.5]);
             // micro-USB power, HDMI, audio on the bottom long wall (y = 0)
@@ -104,9 +105,8 @@ module lid() {
             rrect(ox, oy, 2.4);
             // inner lip for alignment
             translate([wall + 0.3, wall + 0.3, 2.4]) difference() { rrect(ix - 0.6, iy - 0.6, 2.2, 1.5); translate([1.6, 1.6, -0.1]) rrect(ix - 3.8, iy - 3.8, 2.6, 1);
-                // keep the lip away from the screw posts of the base (it covered the lid screw holes and would hit the posts)
-                for (p=screws_back) translate([p[0] - wall - 0.3, p[1] - wall - 0.3, -0.1]) cylinder(d=9, h=3); }
-            for (p=screws_front) translate([p[0], p[1], 0]) cylinder(d=9, h=2.4);   // tabs outside the front wall
+            }
+            for (p=screws) translate([p[0], p[1], 0]) cylinder(d=9, h=2.4);   // tabs outside the walls
         }
         for (p=screws) translate([p[0], p[1], -0.1]) { cylinder(d=3.4, h=3); cylinder(d1=6.4, d2=3.4, h=2); }
         // vent slots over the Pi processor area
