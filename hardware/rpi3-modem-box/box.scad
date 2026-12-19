@@ -11,7 +11,7 @@ floor_t = 2;              // floor thickness
 stand_h = 3;              // standoff height above the floor (Pi solder points need ~2 mm; 2-3 mm is enough)
 stand  = floor_t + stand_h;  // z of the underside of the Pi PCB
 pad_back = 14;            // extra strip behind the Pi (GPIO side, no connectors there)
-inner_h = 40;             // free height above the floor (Pi 1.4 + header 8.5 + HAT + antenna cable room)  CHECK
+inner_h = 25;             // free height above the floor (Pi 1.4 + header 8.5 + HAT + antenna cable room)  CHECK
 ix = pi_w + 2*gap;  iy = pi_d + 2*gap + pad_back;
 ox = ix + 2*wall;   oy = iy + 2*wall;
 pcb_top = stand + 1.4;    // z of the Pi PCB top
