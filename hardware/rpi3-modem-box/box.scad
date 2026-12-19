@@ -10,13 +10,13 @@ hole_x = 58;  hole_y = 49; // mounting holes (from the SD end / the bottom edge,
 floor_t = 2;              // floor thickness
 stand_h = 3;              // standoff height above the floor (Pi solder points need ~2 mm; 2-3 mm is enough)
 stand  = floor_t + stand_h;  // z of the underside of the Pi PCB
-pad_back = 10;            // extra strip behind the Pi (GPIO side, no connectors there)
+pad_back = 14;            // extra strip behind the Pi (GPIO side, no connectors there)
 inner_h = 40;             // free height above the floor (Pi 1.4 + header 8.5 + HAT + antenna cable room)  CHECK
 ix = pi_w + 2*gap;  iy = pi_d + 2*gap + pad_back;
 ox = ix + 2*wall;   oy = iy + 2*wall;
 pcb_top = stand + 1.4;    // z of the Pi PCB top
 sma_d  = 6.5;             // SMA panel connector thread hole (typical 6.2-6.4 + flat)  CHECK
-sma_y  = [34, 49];        // SMA holes in the SD-end wall (GPS, LTE) - the u.FL connectors of the HAT are at that end (photo)
+sma_y  = [4, 19];        // SMA holes in the SD-end wall (GPS, LTE) - the u.FL connectors of the HAT are at that end (photo)
 sma_z  = 26;
 ear_hole = 4.5;
 ear_len = 16;              // how far the wall ears stick out; the screw hole is in the middle of that
