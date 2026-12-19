@@ -80,7 +80,8 @@ module base() {
             translate([pi_w - 1, 38.5, pcb_top - 0.5]) cube([wall + gap + 2, 54.2 - 38.5, 16.5]);   // USB stack 2
             translate([pi_w - 1, 10.25 - 8.2, pcb_top - 0.5]) cube([wall + gap + 2, 19.625 - 2.05, 14]);   // Ethernet
             // SD card on the left short wall
-            translate([-wall - gap - 1, 28 - 9.5, floor_t]) cube([wall + gap + 2, 19, stand + 3.5 - floor_t]);   // open down to the floor, 5 mm wider than the card slot so the card can be handled
+            translate([-wall - gap - 1, 28 - 9.5, -0.1]) cube([wall + gap + 2, 19, stand + 3.6]);   // through the wall and the floor
+            translate([-wall - gap - 1, 28 - 9.5, -0.1]) cube([wall + gap + 1 + wall + 3, 19, floor_t + 0.2]);   // plus a 3 mm notch into the floor inside the wall   // open down to the floor, 5 mm wider than the card slot so the card can be handled
             // micro-USB power, HDMI, audio on the bottom long wall (y = 0)
             translate([10.6, 1, pcb_top - 0.5]) rotate([90, 0, 0]) linear_extrude(wall + gap + 2) hdmi_shape(micro_w, micro_h, micro_c);   // micro-USB plug opening (trapezoid, cut bottom corners)
             translate([32, 1, pcb_top - 0.5]) rotate([90, 0, 0]) linear_extrude(wall + gap + 2) hdmi_shape(hdmi_w, hdmi_h, hdmi_c);   // HDMI plug opening
@@ -93,10 +94,9 @@ module base() {
             at_pi() translate([usbc_x, -wall - gap - 1, usbc_z]) rotate([-90, 0, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([d, 0, 0]) cylinder(d=usbc_h, h=wall + gap + 2);
         else
             at_pi() translate([usbc_x, pi_d + gap + pad_back - 1, usbc_z]) rotate([-90, 0, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([d, 0, 0]) cylinder(d=usbc_h, h=wall + gap + 2);
-        // SMA holes (GPS, LTE) in the SD-end wall, D-shaped flat
-        for (y=sma_y) translate([-0.1, wall + gap + y, sma_z]) rotate([0, 90, 0]) intersection() {
-            hull() for (d=[-0.2, 0.2]) translate([d, 0, 0]) cylinder(d=sma_d, h=wall + 0.2);   // 0.4 mm taller (vertical oval): printed holes shrink
-            translate([-3.15, -sma_d/2 - 0.1, 0]) cube([6.3, sma_d + 0.2, wall + 0.2]); }
+        // SMA holes (GPS, LTE) in the SD-end wall, vertical oval
+        for (y=sma_y) translate([-0.1, wall + gap + y, sma_z]) rotate([0, 90, 0]) {
+            hull() for (d=[-0.2, 0.2]) translate([d, 0, 0]) cylinder(d=sma_d, h=wall + 0.2); }   // vertical oval: 0.4 mm taller than wide (local x = height after the rotation), no flats
     }
 }
 
