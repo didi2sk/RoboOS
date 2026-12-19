@@ -10,9 +10,10 @@ hole_x = 58;  hole_y = 49; // mounting holes (from the SD end / the bottom edge,
 floor_t = 2;              // floor thickness
 stand_h = 3;              // standoff height above the floor (Pi solder points need ~2 mm; 2-3 mm is enough)
 stand  = floor_t + stand_h;  // z of the underside of the Pi PCB
+pad_sd = 5;               // extra length at the SD-card end (the USB/Ethernet end stays tight against the Pi)
 pad_back = 7;             // extra strip behind the Pi (GPIO side, no connectors there)
 inner_h = 25;             // free height above the floor (Pi 1.4 + header 8.5 + HAT + antenna cable room)  CHECK
-ix = pi_w + 2*gap;  iy = pi_d + 2*gap + pad_back;
+ix = pi_w + 2*gap + pad_sd;  iy = pi_d + 2*gap + pad_back;
 ox = ix + 2*wall;   oy = iy + 2*wall;
 pcb_top = stand + 1.4;    // z of the Pi PCB top
 sma_d  = 6.5;             // SMA panel connector thread hole (typical 6.2-6.4 + flat)  CHECK
@@ -37,7 +38,7 @@ hdmi_w = 16; hdmi_h = 7.5; hdmi_c = 3.5;
 micro_w = 11.0; micro_h = 3.5; micro_c = 2.2;   // micro-B port is ~ 8 x 3, the plug body ~ 11 x 7
 module hdmi_shape(w, h, c) polygon([[-w/2 + c, 0], [w/2 - c, 0], [w/2, c], [w/2, h], [-w/2, h], [-w/2, c]]);
 
-module at_pi() translate([wall + gap, wall + gap, 0]) children();
+module at_pi() translate([wall + gap + pad_sd, wall + gap, 0]) children();
 
 // lid screws (M3): four bosses on the OUTSIDE of the front and back walls, full wall height
 fb_x = 4.2;  fb_y = -1;                 // front boss centre (y < 0 = half outside the wall)
@@ -80,8 +81,8 @@ module base() {
             translate([pi_w - 1, 38.5, pcb_top - 0.5]) cube([wall + gap + 2, 54.2 - 38.5, 16.5]);   // USB stack 2
             translate([pi_w - 1, 10.25 - 8.2, pcb_top - 0.5]) cube([wall + gap + 2, 19.625 - 2.05, 14]);   // Ethernet
             // SD card on the left short wall
-            translate([-wall - gap - 1, 28 - 9.5, -0.1]) cube([wall + gap + 2, 19, stand + 3.6]);   // through the wall and the floor
-            translate([-wall - gap - 1, 28 - 9.5, -0.1]) cube([wall + gap + 1 + wall + 3, 19, floor_t + 0.2]);   // plus a 3 mm notch into the floor inside the wall   // open down to the floor, 5 mm wider than the card slot so the card can be handled
+            translate([-wall - gap - 1 - pad_sd, 28 - 9.5, -0.1]) cube([wall + gap + 2, 19, stand + 3.6]);   // through the wall and the floor
+            translate([-wall - gap - 1 - pad_sd, 28 - 9.5, -0.1]) cube([wall + gap + 1 + wall + 3, 19, floor_t + 0.2]);   // plus a 3 mm notch into the floor inside the wall   // open down to the floor, 5 mm wider than the card slot so the card can be handled
             // micro-USB power, HDMI, audio on the bottom long wall (y = 0)
             translate([10.6, 1, pcb_top - 0.5]) rotate([90, 0, 0]) linear_extrude(wall + gap + 2) hdmi_shape(micro_w, micro_h, micro_c);   // micro-USB plug opening (trapezoid, cut bottom corners)
             translate([32, 1, pcb_top - 0.5]) rotate([90, 0, 0]) linear_extrude(wall + gap + 2) hdmi_shape(hdmi_w, hdmi_h, hdmi_c);   // HDMI plug opening
