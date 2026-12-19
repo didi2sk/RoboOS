@@ -430,7 +430,7 @@ static void start_alarm(int zi, const char *why)
     siren(1);
     event("ALARM!", cause_name);
     say("ALARM");
-    { char m[64] = "ALARM: "; scopy(m + 7, cause_name, (int)sizeof(m) - 7); modem_event(1, m); }   /* 0.144 */
+    { char m[64] = "ALARM: "; scopy(m + 7, cause_name, (int)sizeof(m) - 7); modem_event(1, m); notify_event(1, m); }   /* 0.144 */
     fx |= FX_ALARM;
 }
 
@@ -482,7 +482,7 @@ static int act(int what, int mode, const char *c, const char *who, char *msg, in
         set_state(exit_s > 0 ? EXIT_TIME : ARMED);
         event(exit_s > 0 ? (amode ? "arming (home), exit time, by" : "arming, exit time, by") : (amode ? "ARMED (home) by" : "ARMED by"), who);
         say(exit_s > 0 ? "ARMING" : "ARMED");
-        { char m[64]; scopy(m, amode ? "armed (home) by " : "armed by ", sizeof(m)); int l = (int)strlen(m); scopy(m + l, who, (int)sizeof(m) - l); modem_event(2, m); }
+        { char m[64]; scopy(m, amode ? "armed (home) by " : "armed by ", sizeof(m)); int l = (int)strlen(m); scopy(m + l, who, (int)sizeof(m) - l); modem_event(2, m); notify_event(2, m); }
         scopy(msg, exit_s > 0 ? "exit time started" : "armed", mmax);
         fx |= FX_SAVE_ST;
         r = 1;
@@ -495,7 +495,7 @@ static int act(int what, int mode, const char *c, const char *who, char *msg, in
         cause = -1;
         event("DISARMED by", who);
         say("DISARMED");
-        { char m[64] = "disarmed by "; scopy(m + 12, who, (int)sizeof(m) - 12); modem_event(3, m); }
+        { char m[64] = "disarmed by "; scopy(m + 12, who, (int)sizeof(m) - 12); modem_event(3, m); notify_event(3, m); }
         scopy(msg, memory_name[0] ? "disarmed - there WAS an alarm: " : "disarmed", mmax);
         if (memory_name[0]) { int l = (int)strlen(msg); scopy(msg + l, memory_name, mmax - l); }
         fx |= FX_SAVE_ST;

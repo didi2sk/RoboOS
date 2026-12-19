@@ -652,6 +652,22 @@ long fetch_url(const char *url, u8 *buf, u32 max, int insecure);   /* fetch.c: H
 extern const char *fetch_err;
 long fetch_post(const char *url, const char *extra, const char *body, int blen,
                 u8 *buf, u32 max, int *status, u32 timeout_s);   /* HTTPS POST, certificate checked */
+long fetch_post_ex(const char *url, const char *extra, const char *body, int blen,
+                   u8 *buf, u32 max, int *status, u32 timeout_s, int insecure);
+int  fetch_tls_open(int h);                          /* 0.193: TLS client over an open socket, no certificate check */
+int  fetch_tls_read(void *b, int n);
+int  fetch_tls_write(const void *b, int n);
+int  fetch_tls_error(void);
+void fetch_tls_close(void);
+void fetch_set_timeout(u32 s);
+/* notify.c - Telegram + e-mail (direct to the recipient's MX) for alarm / doorbell events (0.193) */
+void notify_event(int kind, const char *text);       /* any core: 1 alarm, 2 armed, 3 disarmed, 5 doorbell ring, 6 other */
+void notify_boot(void);                              /* core 0, kernel_main: read /NOTIFY.TXT */
+void notify_poll(void);                              /* core 0, con_trygetc */
+void notify_cmd(int argc, char **argv);
+int  notify_info(char *b, int max);                  /* one status line for /status */
+int  ip_dns_server(char *dst, int max);              /* ip.c: the DNS server in use, dotted; 0 = none */
+int  net_online(void);                               /* ip.c: LAN with an address or LTE up */
 void ai_cmd(int argc, char **argv);
 void shell_execute(const char *cmdline);          /* shell.c */
 int  shell_commands(char *b, int max);

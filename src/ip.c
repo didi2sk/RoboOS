@@ -649,6 +649,18 @@ static int plen;
 static void add(const char *s) { while (*s && plen < (int)sizeof(page) - 1) page[plen++] = *s++; page[plen] = 0; }
 
 static char addr_s[16];
+int ip_dns_server(char *dst, int max)
+{
+    const ip_addr_t *d = dns_getserver(0);
+    if (!d || ip_addr_isany(d)) return 0;
+    char t[24];
+    ip4addr_ntoa_r(ip_2_ip4(d), t, sizeof(t));
+    int k = 0;
+    while (t[k] && k < max - 1) { dst[k] = t[k]; k++; }
+    dst[k] = 0;
+    return 1;
+}
+int net_online(void) { return started && net_ready(); }
 const char *ip_address_str(void) { return ip4addr_ntoa_r(!lan_ok() && lte_is_up ? netif_ip4_addr(&nif_lte) : netif_ip4_addr(&nif), addr_s, sizeof(addr_s)); }
 
 int https_on(void) { return https_pcb != 0; }

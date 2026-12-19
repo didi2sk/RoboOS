@@ -771,6 +771,7 @@ static const struct cmd cmds[] = {
     { "logout", "",                     "end the shell login",           logout_cmd },
     { "mqtt",   "[broker|pub|off|..]", "MQTT client (IoT broker)",       mqtt_cmd   },
     { "ai",     "<question>|@cmd ..|key|model", "ask Claude (AI, needs an API key)", ai_cmd },
+    { "notify", "[on|off|telegram|chat|mail|event|mx|test]", "Telegram + e-mail messages (alarm, doorbell)", notify_cmd },
     { "radio",  "[MHz|up|down|scan|vol|off]", "FM radio (RDA5807M module)",  radio_cmd  },
     { "motion", "[watch|zero|threshold mg|alarm on|off]", "tilt, acceleration, shakes (MPU-6050)", motion_cmd },
     { "lock",   "[on|off|open|user|log|<setting>]", "door access: users with a code / card open the lock (relay), log, web page /lock", lock_cmd },
@@ -1015,7 +1016,7 @@ void shell_run(void)
             if (!hist_expand(line)) { kprintf("%s: not in the history\n", line); hist.n--; continue; }
         }
         if (len > 0 && (!strncmp(line, "alarm arm ", 10) || !strncmp(line, "alarm home ", 11) || !strncmp(line, "alarm disarm ", 13) ||
-                        !strncmp(line, "alarm code ", 11) || !strncmp(line, "alarm key ", 10) || !strncmp(line, "lock user ", 10) || !strncmp(line, "broker user ", 12)) && hist.n > 0 &&
+                        !strncmp(line, "alarm code ", 11) || !strncmp(line, "alarm key ", 10) || !strncmp(line, "lock user ", 10) || !strncmp(line, "broker user ", 12) || !strncmp(line, "notify telegram ", 16) || !strncmp(line, "notify mail relay ", 18)) && hist.n > 0 &&
             !strcmp(hist.line[(hist.n - 1) % LE_HIST], line)) hist.n--;    /* the alarm code never goes to the history */
         if (len > 0 && !strncmp(line, "ai key ", 7) && hist.n > 0 &&
             !strcmp(hist.line[(hist.n - 1) % LE_HIST], line)) hist.n--;    /* the API key never goes to the history */
