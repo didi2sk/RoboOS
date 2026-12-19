@@ -10,7 +10,7 @@ hole_x = 58;  hole_y = 49; // mounting holes (from the SD end / the bottom edge,
 floor_t = 2;              // floor thickness
 stand_h = 3;              // standoff height above the floor (Pi solder points need ~2 mm; 2-3 mm is enough)
 stand  = floor_t + stand_h;  // z of the underside of the Pi PCB
-pad_back = 14;            // extra strip behind the Pi (GPIO side, no connectors there)
+pad_back = 7;             // extra strip behind the Pi (GPIO side, no connectors there)
 inner_h = 25;             // free height above the floor (Pi 1.4 + header 8.5 + HAT + antenna cable room)  CHECK
 ix = pi_w + 2*gap;  iy = pi_d + 2*gap + pad_back;
 ox = ix + 2*wall;   oy = iy + 2*wall;
@@ -34,7 +34,7 @@ module rrect(x, y, h, r=3) { hull() for (i=[r, x-r], j=[r, y-r]) translate([i, j
 // position of the Pi board origin (SD end = x 0, micro-USB side = y 0) inside the box
 // HDMI type A outline (flat top, the two bottom corners cut at 45 deg) - the port is 14.5 x 5.5, the plug body ~ 21 x 11 so the opening has some play
 hdmi_w = 16; hdmi_h = 7.5; hdmi_c = 3.5;
-micro_w = 11.0; micro_h = 2.5; micro_c = 2.2;   // micro-B port is ~ 8 x 3, the plug body ~ 11 x 7
+micro_w = 11.0; micro_h = 3.5; micro_c = 2.2;   // micro-B port is ~ 8 x 3, the plug body ~ 11 x 7
 module hdmi_shape(w, h, c) polygon([[-w/2 + c, 0], [w/2 - c, 0], [w/2, c], [w/2, h], [-w/2, h], [-w/2, c]]);
 
 module at_pi() translate([wall + gap, wall + gap, 0]) children();
