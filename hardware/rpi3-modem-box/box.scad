@@ -20,7 +20,7 @@ sma_y  = [34, 49];        // SMA holes in the SD-end wall (GPS, LTE) - the u.FL 
 sma_z  = 26;
 ear_hole = 4.5;
 ear_len = 16;              // how far the wall ears stick out; the screw hole is in the middle of that
-ear_t = floor_t;          // ear thickness = the floor (flat on the wall)
+ear_t = floor_t + 0.6;   // ear thickness (feet with the screw holes), 0.6 mm thicker than the floor
 ear_x = 22;               // the two ears sit on the back wall, this far from the left / right end
 usbc_y = 40;              // modem USB-C: position along the USB/Ethernet end wall from the micro-USB side (photo: next to the HAT audio jack)  CHECK
 usbc_z = 21;              // centre height above the floor (HAT PCB top ~16.5 + half the connector)  CHECK
