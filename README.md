@@ -8,7 +8,7 @@ A mini operating system for the Raspberry Pi that runs directly on the hardware,
 You control it with a **USB keyboard** or over a serial line (UART). Output goes to
 HDMI and UART at the same time, and both inputs work together.
 
-Current version: **0.193**
+Current version: **0.194**
 
 ## Supported boards
 
@@ -580,6 +580,7 @@ sending the STOP); `i2c scan` and the sensor search at boot missed devices that 
 0.191: hang up of a voice call now sends `AT+CHUP` first (SIMCom LTE modules such as the A7670E end a voice call only with it, `ATH` is for data calls), then `ATH`; the web command queue (`/modem` buttons) no longer re-enters itself - the command is taken out of the queue before it runs (a possible freeze).
 0.192: `doorbell topic end <topic> [payload]` - an MQTT message sent after the gong has finished (with `topic ring` at the start it ducks and restores music on a shared speaker); wiring for one amplifier with several sources (resistor mixer, PCM5102, no relay) in the doorbell section.
 0.193: `notify` - Telegram bot + e-mail sent directly to the recipient's MX server (own DNS MX query, SMTP with STARTTLS, or a relay with a login) for alarm / arm / disarm / doorbell events (`notify telegram|mail|test|mx|send`, /NOTIFY.TXT, `/status` row). Also fixed: only 23 of the built-in root certificates were loaded for HTTPS (now 29, plus Go Daddy / Starfield).
+0.194: camera for old tablets / browsers without JavaScript: page `/cam` (enter the API token in a plain form, the picture reloads itself every 2 s) and the API token may be given in the address for the two camera pictures only: `/api/camera.jpg?token=...` and `/api/camera.mjpg?token=...` (not for any other API path; the token then lands in the browser history, so use it only for the camera). With HTTPS on, plain port 80 refuses `/api` - an Android 4 browser needs `http tls off`.
 
 0.185: `intercom rec` normalises the recording (removes the DC offset, scales the peak to ~80 %, at most x64 extra; recordings under 0.5 % are left alone as pure noise; `raw` as the last word turns it off) and the microphone gain goes up to 256 (was 64; the sample is now computed from the full 24 bits, so high gain keeps its precision). Owner: the first recording from the INMP441 was quiet - the microphone itself **works on the Pi 3B+**.
 

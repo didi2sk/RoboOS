@@ -1047,6 +1047,22 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
         return 3;
     }
     int is_api = !strncmp(path, "/api", 4) && (path[4] == 0 || path[4] == '/');
+    /* 0.194: the camera picture may carry the API token in the address (?token=...) for old browsers / tablets
+       without JavaScript (page /cam); only for GET of the two camera pictures, and only if no Authorization header came */
+    static char url_auth[100];
+    int url_tok = 0;
+    if (!strcmp(m, "GET") && query && (!strcmp(path, "/api/camera.jpg") || !strcmp(path, "/api/camera.mjpg"))
+        && !header(c->req + (sp ? (sp - c->req) + 1 : 0), "Authorization")) {
+        char tk[88];
+        if (qparam(query, "token", tk, sizeof(tk)) && tk[0]) {
+            const char *b = "Bearer ";
+            int k = 0;
+            while (*b) url_auth[k++] = *b++;
+            for (int j = 0; tk[j] && k < (int)sizeof(url_auth) - 1; j++) url_auth[k++] = tk[j];
+            url_auth[k] = 0;
+            url_tok = 1;
+        }
+    }
     int role = 0;
     page_user[0] = 0;
     if (users_count() && strcmp(m, "OPTIONS") && !(is_api && !c->tls && https_pcb)) {   /* logins on: users.c (HTTP Basic) */
@@ -1062,6 +1078,7 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
             return 1;
         }
         char *auth = header(c->req + (sp ? (sp - c->req) + 1 : 0), "Authorization");
+        if (!auth && url_tok) auth = url_auth;
         char save = 0, *e = auth ? strstr(auth, "\r\n") : 0;
         if (e) { save = *e; *e = 0; }
         role = users_auth(auth, from, page_user, sizeof(page_user));
@@ -1100,6 +1117,7 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
             return upload_begin(c, path, query, auth, role, from, body, have, need);
         } else {
             char *auth = header(c->req + (sp ? (sp - c->req) + 1 : 0), "Authorization");
+            if (!auth && url_tok) auth = url_auth;
             if (auth) { char *e = strstr(auth, "\r\n"); if (e) *e = 0; }
             body[need] = 0;
             plen = api_handle(m, path, auth, role, body, need, from, page, sizeof(page));
@@ -1230,6 +1248,32 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
         int n = status_page(c->req, HTTP_REQ);
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", c->req, (u32)n);
         return 3;
+    } else if (!strcmp(path, "/cam")) {                  /* 0.194: camera without JavaScript (old tablets): the picture reloads itself */
+        char tk[88] = "";
+        int ok = query && qparam(query, "token", tk, sizeof(tk)) && tk[0];
+        for (int k = 0; ok && tk[k]; k++) {              /* only plain characters go into the page */
+            char ch = tk[k];
+            if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '.' || ch == '_' || ch == '~' || ch == '-')) ok = 0;
+        }
+        plen = 0;
+        add("HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+            "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
+        if (ok) { add("<meta http-equiv=\"refresh\" content=\"2;url=/cam?token="); add(tk); add("\">"); }
+        add("<title>RoboOS camera</title></head><body style=\"margin:0;background:#000;color:#ccc;font-family:sans-serif\">");
+        if (ok) {
+            char nb[12]; int nn = 0; u32 sec = (u32)(timer_us() / 1000000);
+            do nb[nn++] = (char)('0' + sec % 10); while ((sec /= 10) && nn < 11);
+            add("<img src=\"/api/camera.jpg?token="); add(tk); add("&amp;n=");
+            while (nn) { char one[2] = { nb[--nn], 0 }; add(one); }
+            add("\" style=\"width:100%;display:block\" alt=\"no picture: wrong token, no camera or HTTPS is on\">"
+                "<p style=\"margin:6px\">The picture reloads every 2 seconds. <a style=\"color:#8cf\" href=\"/cam\">change token</a></p>");
+        } else {
+            add("<form method=\"get\" action=\"/cam\" style=\"margin:14px\"><p>API token (letters, digits . _ ~ -):</p>"
+                "<input name=\"token\" style=\"font-size:18px\"> <input type=\"submit\" value=\"Show\" style=\"font-size:18px\"></form>");
+            if (query && query[0]) add("<p style=\"margin:14px\">Token missing or with characters this page cannot carry; use the address /api/camera.jpg?token=... (percent-encode special characters).</p>");
+        }
+        add("</body></html>\n");
+        return 1;
     } else if (!strcmp(path, "/camera")) {
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                      camera_page, (u32)strlen(camera_page));
