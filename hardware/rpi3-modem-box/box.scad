@@ -10,10 +10,11 @@ hole_x = 58;  hole_y = 49; // mounting holes (from the SD end / the bottom edge,
 floor_t = 2;              // floor thickness
 stand_h = 3;              // standoff height above the floor (Pi solder points need ~2 mm; 2-3 mm is enough)
 stand  = floor_t + stand_h;  // z of the underside of the Pi PCB
+pad_usb = 3;              // extra length at the USB / Ethernet end
 pad_sd = 5;               // extra length at the SD-card end (the USB/Ethernet end stays tight against the Pi)
 pad_back = 7;             // extra strip behind the Pi (GPIO side, no connectors there)
 inner_h = 25;             // free height above the floor (Pi 1.4 + header 8.5 + HAT + antenna cable room)  CHECK
-ix = pi_w + 2*gap + pad_sd;  iy = pi_d + 2*gap + pad_back;
+ix = pi_w + 2*gap + pad_sd + pad_usb;  iy = pi_d + 2*gap + pad_back;
 ox = ix + 2*wall;   oy = iy + 2*wall;
 pcb_top = stand + 1.4;    // z of the Pi PCB top
 sma_d  = 6.5;             // SMA panel connector thread hole (typical 6.2-6.4 + flat)  CHECK
@@ -77,9 +78,9 @@ module base() {
         // ---- port windows (Pi 3B layout) ----
         at_pi() {
             // USB x2 + Ethernet on the right short wall (x = 85); the two bars between the windows are 1 mm narrower than before, same centres (20.125, 38)
-            translate([pi_w - 1, 20.625, pcb_top - 0.5]) cube([wall + gap + 2, 37.5 - 20.625, 16.5]);   // USB stack 1
-            translate([pi_w - 1, 38.5, pcb_top - 0.5]) cube([wall + gap + 2, 54.2 - 38.5, 16.5]);   // USB stack 2
-            translate([pi_w - 1, 10.25 - 8.2, pcb_top - 0.5]) cube([wall + gap + 2, 19.625 - 2.05, 14]);   // Ethernet
+            translate([pi_w - 1, 20.625, pcb_top - 0.5]) cube([wall + gap + 2 + pad_usb, 37.5 - 20.625, 16.5]);   // USB stack 1
+            translate([pi_w - 1, 38.5, pcb_top - 0.5]) cube([wall + gap + 2 + pad_usb, 54.2 - 38.5, 16.5]);   // USB stack 2
+            translate([pi_w - 1, 10.25 - 8.2, pcb_top - 0.5]) cube([wall + gap + 2 + pad_usb, 19.625 - 2.05, 14]);   // Ethernet
             // SD card on the left short wall
             translate([-wall - gap - 1 - pad_sd, 28 - 9.5, -0.1]) cube([wall + gap + 2, 19, stand + 3.6]);   // through the wall and the floor
             translate([-wall - gap - 1 - pad_sd, 28 - 9.5, -0.1]) cube([wall + gap + 1 + wall + 3, 19, floor_t + 0.2]);   // plus a 3 mm notch into the floor inside the wall   // open down to the floor, 5 mm wider than the card slot so the card can be handled
@@ -90,7 +91,7 @@ module base() {
         }
         // USB-C cable opening for the modem HAT (plug body + strain relief must pass)
         if (usbc_wall == "end")
-            at_pi() translate([pi_w - 1, usbc_y, usbc_z]) rotate([0, 90, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([0, d, 0]) cylinder(d=usbc_h, h=wall + gap + 2);
+            at_pi() translate([pi_w - 1, usbc_y, usbc_z]) rotate([0, 90, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([0, d, 0]) cylinder(d=usbc_h, h=wall + gap + 2 + pad_usb);
         else if (usbc_wall == "front")
             at_pi() translate([usbc_x, -wall - gap - 1, usbc_z]) rotate([-90, 0, 0]) hull() for (d=[-(usbc_w-usbc_h)/2, (usbc_w-usbc_h)/2]) translate([d, 0, 0]) cylinder(d=usbc_h, h=wall + gap + 2);
         else
