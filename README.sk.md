@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.193**
+Aktuálna verzia: **0.194**
 
 ## Podporované dosky
 
@@ -576,6 +576,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.191: položenie hlasového hovoru teraz posiela najprv `AT+CHUP` (LTE moduly SIMCom ako A7670E ukončia hlasový hovor len ním, `ATH` je pre dátové hovory), potom `ATH`; webová fronta príkazov (tlačidlá `/modem`) sa už nevolá sama do seba - príkaz sa vyberie z fronty pred spustením (možné zamrznutie).
 0.192: `doorbell topic end <topic> [payload]` - MQTT správa po dohraní gongu (spolu s `topic ring` na začiatku stlmí a vráti hudbu na spoločnom reproduktore); zapojenie jedného zosilňovača s viacerými zdrojmi (rezistorový mixér, PCM5102, bez relé) v sekcii zvončeka.
 0.193: `notify` - Telegram bot + e-mail posielaný priamo na MX server príjemcu (vlastný DNS dotaz na MX, SMTP so STARTTLS, alebo relay s prihlásením) pre udalosti alarmu / zapnutie / vypnutie / zvonček (`notify telegram|mail|test|mx|send`, /NOTIFY.TXT, riadok na `/status`). Opravené: pre HTTPS sa nahrávalo len 23 vstavaných koreňových certifikátov (teraz 29, pribudli Go Daddy / Starfield).
+0.194: kamera pre staré tablety / prehliadače bez JavaScriptu: stránka `/cam` (token sa zadá v obyčajnom formulári, obraz sa sám obnovuje každé 2 s) a API token sa smie dať do adresy len pre dva obrázky kamery: `/api/camera.jpg?token=...` a `/api/camera.mjpg?token=...` (pre iné cesty API nie; token sa potom uloží do histórie prehliadača, preto len pre kameru). So zapnutým HTTPS port 80 odmieta `/api` - prehliadač na Androide 4 potrebuje `http tls off`.
 
 0.185: `intercom rec` normalizuje nahrávku (odstráni DC offset, špičku zosilní na ~80 %, najviac ×64 navyše; nahrávky pod 0,5 % ostanú nedotknuté, je to len šum; `raw` ako posledné slovo normalizáciu vypne) a zisk mikrofónu ide až do 256 (bolo 64; vzorka sa počíta z plných 24 bitov, takže vysoký zisk nestráca presnosť). Majiteľ: prvá nahrávka z INMP441 bola tichá - mikrofón samotný **funguje na Pi 3B+**.
 
