@@ -721,6 +721,78 @@ logged_in:;
         put("{\"ok\":"); put(r ? "false" : "true"); put(",\"message\":"); put_str(msg); put("}\n");
         return olen;
     }
+    if (!strcmp(path, "/api/ambient")) {                  /* 0.195: Ambilight from the camera to WLED (ambient.c) */
+        if (get) {
+            head(200);
+            olen += ambient_json(out + olen, omax - olen);
+            return olen;
+        }
+        if (!post) return fail(405, "use GET or POST");
+        char key[16], sv[32], nv[16], ip[20] = "", cmd[12] = "";
+        int lg[4] = { -1, -1, -1, -1 }, zn[4] = { -1, -1, -1, -1 }, start = -1, ccw = -1, px[8], py[8], on_v = -1, has_ip = 0;
+        for (int i = 0; i < 8; i++) px[i] = py[i] = -1;
+        struct { char k[16]; char v[12]; } set[12]; int nset = 0;
+        long n = 0;
+        jp = body; jend = body + blen; jerr = 0;
+        if (!eat('{')) return fail(400, "expected {\"on\":true} or {\"sat\":120}");
+        if (peek() != '}') do {
+            if (value(&n, key, sizeof(key)) != J_STR) return fail(400, jerr ? jerr : "expected a key");
+            if (!eat(':')) return fail(400, "expected ':'");
+            int k = value(&n, sv, sizeof(sv));
+            if (k == J_NONE) return fail(400, jerr);
+            int bv = k == J_TRUE ? 1 : k == J_FALSE ? 0 : -1;
+            if (!strcmp(key, "on") && bv >= 0) on_v = bv;
+            else if (!strcmp(key, "ip") && k == J_STR) { scopy(ip, sv, sizeof(ip)); has_ip = 1; }
+            else if (!strcmp(key, "cmd") && k == J_STR) scopy(cmd, sv, sizeof(cmd));
+            else if (!strcmp(key, "nt") && k == J_NUM) lg[0] = (int)n;
+            else if (!strcmp(key, "nl") && k == J_NUM) lg[1] = (int)n;
+            else if (!strcmp(key, "nr") && k == J_NUM) lg[2] = (int)n;
+            else if (!strcmp(key, "nb") && k == J_NUM) lg[3] = (int)n;
+            else if (!strcmp(key, "zt") && k == J_NUM) zn[0] = (int)n;
+            else if (!strcmp(key, "zl") && k == J_NUM) zn[1] = (int)n;
+            else if (!strcmp(key, "zr") && k == J_NUM) zn[2] = (int)n;
+            else if (!strcmp(key, "zb") && k == J_NUM) zn[3] = (int)n;
+            else if (!strcmp(key, "start") && k == J_NUM) start = (int)n;
+            else if (!strcmp(key, "ccw") && bv >= 0) ccw = bv;
+            else if (key[0] == 'p' && key[1] >= '0' && key[1] <= '7' && (key[2] == 'x' || key[2] == 'y') && !key[3] && k == J_NUM) {
+                if (key[2] == 'x') px[key[1] - '0'] = (int)n; else py[key[1] - '0'] = (int)n;
+            } else if (nset < 12 && (k == J_NUM || k == J_STR || bv >= 0)) {
+                scopy(set[nset].k, key, sizeof(set[0].k));
+                if (k == J_NUM) { int v = (int)n, q = 0; char t[12]; if (v < 0) { set[nset].v[q++] = '-'; v = -v; } int m = 0; do { t[m++] = (char)('0' + v % 10); v /= 10; } while (v); while (m) set[nset].v[q++] = t[--m]; set[nset].v[q] = 0; }
+                else if (bv >= 0) scopy(set[nset].v, bv ? "on" : "off", sizeof(set[0].v));
+                else scopy(set[nset].v, sv, sizeof(set[0].v));
+                nset++;
+            } else return fail(400, "bad key or value");
+        } while (eat(','));
+        if (!eat('}')) return fail(400, "expected ',' or '}'");
+        (void)nv;
+        const char *e = 0;
+        if (has_ip && ambient_ip_set(ip)) e = "bad WLED address";
+        if (!e && (lg[0] >= 0 || lg[1] >= 0 || lg[2] >= 0 || lg[3] >= 0)) { if (lg[0] < 0 || lg[1] < 0 || lg[2] < 0 || lg[3] < 0) e = "nt, nl, nr, nb go together"; else if (ambient_leds_set(lg[0], lg[1], lg[2], lg[3])) e = "bad LED numbers (at most 1024 in total)"; }
+        if (!e && (zn[0] >= 0 || zn[1] >= 0 || zn[2] >= 0 || zn[3] >= 0)) { if (zn[0] < 0 || zn[1] < 0 || zn[2] < 0 || zn[3] < 0) e = "zt, zl, zr, zb go together"; else if (ambient_zones_set(zn[0], zn[1], zn[2], zn[3])) e = "bad zone numbers (at most 128 in total)"; }
+        if (!e && (start >= 0 || ccw >= 0)) { if (start < 0 || start > 3 || ccw < 0) e = "start (0-3) and ccw go together"; else ambient_start_set(start, ccw); }
+        for (int i = 0; !e && i < 8; i++) {
+            if ((px[i] >= 0) != (py[i] >= 0)) e = "give p<n>x and p<n>y together";
+            else if (px[i] >= 0) ambient_point(i, px[i], py[i]);
+        }
+        for (int i = 0; !e && i < nset; i++) {
+            int r;
+            if (!strcmp(set[i].k, "exposure10") || !strcmp(set[i].k, "gain10")) {         /* tenths: 83 -> "8.3" */
+                int v = 0; for (const char *c = set[i].v; *c >= '0' && *c <= '9'; c++) v = v * 10 + (*c - '0');
+                char t[12]; int q = 0; if (v >= 100) t[q++] = (char)('0' + v / 100 % 10); t[q++] = (char)('0' + v / 10 % 10); t[q++] = '.'; t[q++] = (char)('0' + v % 10); t[q] = 0;
+                r = ambient_set(set[i].k[0] == 'e' ? "exposure" : "gain", t);
+            } else r = ambient_set(set[i].k, set[i].v);
+            if (r) e = r == -1 ? "bad value" : "unknown setting";
+        }
+        if (!e && !strcmp(cmd, "test")) ambient_test_request(1);
+        else if (!e && !strcmp(cmd, "stop_test")) ambient_test_request(0);
+        else if (!e && !strcmp(cmd, "wb")) ambient_wb_learn();
+        else if (!e && cmd[0]) e = "cmd: test, stop_test, wb";
+        if (!e && on_v >= 0) ambient_power(on_v);
+        head(e ? 400 : 200);
+        put("{\"ok\":"); put(e ? "false" : "true"); put(",\"message\":"); put_str(e ? e : ""); put("}\n");
+        return olen;
+    }
     if (!strcmp(path, "/api/pca")) {                      /* 0.178: PCA9685 servo / PWM board (pca9685.c) */
         if (get) {
             head(200);

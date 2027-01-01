@@ -8,7 +8,7 @@ Mini operačný systém pre Raspberry Pi, ktorý beží priamo na hardvéri, bez
 Ovláda sa **USB klávesnicou** alebo cez sériovú linku (UART). Výstup ide naraz na
 HDMI aj UART a oba vstupy fungujú súčasne.
 
-Aktuálna verzia: **0.194**
+Aktuálna verzia: **0.195**
 
 ## Podporované dosky
 
@@ -577,6 +577,7 @@ neroztrhajú impulzy); dve dobré minúty, ktoré k sebe sedia, nastavia hodiny 
 0.192: `doorbell topic end <topic> [payload]` - MQTT správa po dohraní gongu (spolu s `topic ring` na začiatku stlmí a vráti hudbu na spoločnom reproduktore); zapojenie jedného zosilňovača s viacerými zdrojmi (rezistorový mixér, PCM5102, bez relé) v sekcii zvončeka.
 0.193: `notify` - Telegram bot + e-mail posielaný priamo na MX server príjemcu (vlastný DNS dotaz na MX, SMTP so STARTTLS, alebo relay s prihlásením) pre udalosti alarmu / zapnutie / vypnutie / zvonček (`notify telegram|mail|test|mx|send`, /NOTIFY.TXT, riadok na `/status`). Opravené: pre HTTPS sa nahrávalo len 23 vstavaných koreňových certifikátov (teraz 29, pribudli Go Daddy / Starfield).
 0.194: kamera pre staré tablety / prehliadače bez JavaScriptu: stránka `/cam` (token sa zadá v obyčajnom formulári, obraz sa sám obnovuje každé 2 s) a API token sa smie dať do adresy len pre dva obrázky kamery: `/api/camera.jpg?token=...` a `/api/camera.mjpg?token=...` (pre iné cesty API nie; token sa potom uloží do histórie prehliadača, preto len pre kameru). So zapnutým HTTPS port 80 odmieta `/api` - prehliadač na Androide 4 potrebuje `http tls off`.
+0.195: **Ambilight** (`src/ambient.c`, matematika v `src/ambient_math.c`): CSI kamera sníma televízor a farby okrajov posiela cez UDP do pásika WLED za ním (DNRGB na porte 21324, viac ako 489 LED sa rozdelí do viacerých paketov). Kalibrácia 8 bodmi (4 rohy + 4 stredy strán, zakrivené hrany a uhol kamery sa zvládnu), zóny okolo obrazu (predvolene hore/vľavo/vpravo/dole 32/18/18/0, hĺbka 8 %), priemer v lineárnom svetle, korekcia sýtosti / jasu / R,G,B, vyhladzovanie s rýchlou reakciou na strih scény, prah čiernej, voliteľná detekcia čiernych pásov filmu. Počas behu má vlastné nastavenie senzora (pevná expozícia / zisk / vyváženie bielej, režim 640x480 s celým zorným poľom; nastavenia kamery od používateľa sa vrátia a `/CAM.TXT` sa nemení). Príkaz `ambient [on|off|ip|leds|zones|start|cal|wb|test|set]`, nastavenia v `/AMBIENT.TXT` (zapnutie/vypnutie prežije reštart), stránka `/ambient` (náhľad, 8 ťahateľných bodov, posuvníky, test, náhľad pásika), `GET|POST /api/ambient`, riadok + prepínač na `/status`, MQTT `set/ambient` + `set/ambient/brightness` a svetlo pre Home Assistant. Fotky, zvonček, videá alarmu, mikroskop a `cam live` ho pozastavia a potom sa vráti; `/api/camera.jpg` sa obsluhuje z jeho snímok. Testy: `tools/test_ambient.c` (host) a `tools/qemu_ambient_test.py` (QEMU s falošnou kamerou + zachytenie UDP, MQTT, zdieľanie). **Na skutočnom hardvéri netestované.**
 
 0.185: `intercom rec` normalizuje nahrávku (odstráni DC offset, špičku zosilní na ~80 %, najviac ×64 navyše; nahrávky pod 0,5 % ostanú nedotknuté, je to len šum; `raw` ako posledné slovo normalizáciu vypne) a zisk mikrofónu ide až do 256 (bolo 64; vzorka sa počíta z plných 24 bitov, takže vysoký zisk nestráca presnosť). Majiteľ: prvá nahrávka z INMP441 bola tichá - mikrofón samotný **funguje na Pi 3B+**.
 

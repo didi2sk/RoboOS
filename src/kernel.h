@@ -493,7 +493,36 @@ void access_keypad_test(void);                /* 0.132: 'alarm keypad test' */
 int  doorbell_pin(void);                      /* 0.131: the button GPIO, -1 = off */
 int  camera_clip_start(int seconds, char *name_out);   /* core 0: alarm video, recorded from camera_poll */
 int  camera_clip_busy(void);
+/* 0.195 Ambilight: camera.c <-> ambient.c */
+int  ambient_cam_wanted(void);                          /* ambient.c: 1 = on (camera.c starts / stops the fixed-exposure stream) */
+void ambient_cam_params(int *mode, int *exp10, int *gain10, int *wbr, int *wbb);   /* mode 0 = 640x480, 1 = 1296x972 */
+int  ambient_cam_due(u64 now_us);                       /* ambient.c: time for the next frame? */
+void ambient_cam_frame(const u16 *raw, int w, int h, const int off[4]);   /* offsets B, G1, G2, R of a 2x2 square */
+void ambient_cam_status(int ok, const char *err);
+void camera_ambient_push(void);                         /* exposure / gain / white balance changed */
+int  camera_ambient_running(void);
+void ambient_boot(void);
+void ambient_poll(void);                                /* core 0, con_trygetc */
+void ambient_poll1(int net_up);                         /* core 1, ip_poll: UDP to WLED */
+void ambient_cmd(int argc, char **argv);
+int  ambient_set(const char *key, const char *val);     /* 0 ok, -1 bad value, -2 unknown key */
+void ambient_point(int i, int x, int y);
+int  ambient_leds_set(int t, int l, int r, int b);
+int  ambient_zones_set(int t, int l, int r, int b);
+void ambient_start_set(int corner, int ccw);
+int  ambient_ip_set(const char *s);
+void ambient_power(int on);
+int  ambient_is_on(void);
+void ambient_wb_learn(void);
+int  ambient_led_colours(unsigned char *out, int max);
+int  ambient_json(char *b, int max);                    /* core 1: the state for /api/ambient (needs max >= 2600) */
+void ambient_info(char *b, int max);
+void ambient_test_request(int start);
+void ambient_mqtt_cmd(int brightness, const char *p, int plen);
+int  ambient_mqtt_next(char *sub, int smax, char *pl, int pmax);   /* 1 = a message to publish (retained) */
+void ambient_mqtt_resend(void);
 extern const char camera_page[];
+extern const char ambient_page[];
 extern const char files_page[];                /* filespage.c: GET /files, /microscope (0.117) */
 int  files_request(int type, const char *path); /* core 1: 1 list, 2 read, 3 delete; 0 ok, -1 busy, -2 bad path */
 int  files_take(const u8 **p, u32 *len, int *type, int *err);
