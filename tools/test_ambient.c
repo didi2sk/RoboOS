@@ -31,6 +31,12 @@ static void tv2frame(double u, double v, double *x, double *y)
 }
 
 /* TV shows R = u, G = v, B = constant (linear 10 bit) */
+static void fetch(void *ctx, int x, int y, int *rgb)
+{
+    const unsigned short *q = (const unsigned short *)ctx + (y * FW + x) * 3;
+    rgb[0] = q[0]; rgb[1] = q[1]; rgb[2] = q[2];
+}
+
 static void render(void)
 {
     memset(frame, 0, sizeof frame);
@@ -71,7 +77,7 @@ static void zone_test(const char *name, double tol)
     c.zb = 12; c.depth = 8;
     static struct am_map m; CHECK(am_build(&m, &c, FW, FH) == 0, "build");
     render();
-    int zc[AM_MAXZ][3]; am_sample(&m, frame, zc);
+    int zc[AM_MAXZ][3]; am_sample(&m, fetch, frame, zc);
     double worst = 0;
     for (int side = 0; side < 4; side++)
         for (int z = 0; z < m.zn[side]; z++) {
@@ -125,6 +131,7 @@ static void led_test(void)
     am_build(&m, &c, FW, FH);
     CHECK(m.la[2] == 0 && m.la[5] == 3, "offset 2: LED 2 shows what LED 0 showed (%d, %d)", m.la[2], m.la[5]);
     c.offset = -1; am_build(&m, &c, FW, FH);
+    CHECK(m.ls[0] == 0 && m.ls[3] == 1, "side of the LEDs");
     CHECK(m.la[0] == 1 && m.la[9] == 0, "offset -1 (%d, %d)", m.la[0], m.la[9]);
     /* interpolation between zones: 8 LEDs on the top, 4 zones */
     c.offset = 0; c.nt = 8; c.nl = c.nr = 0; c.zl = c.zr = 0;
@@ -138,6 +145,7 @@ static void led_test(void)
     CHECK(led[0] == 0 && led[3] > 20 && led[3] < 200 && led[6] > 100, "interpolated LEDs %d %d %d", led[0], led[3], led[6]);
     CHECK(am_build(&m, &c, FW, FH) == 0, "rebuild");
     struct am_cfg d = c; d.nt = 3; d.nb = 3; d.zb = 0; am_build(&m, &d, FW, FH);
+    CHECK(m.ls[3] == 2 || m.ls[4] == 2 || m.ls[5] == 2, "sides without zones still have a side id");
     CHECK(m.la[3] == 255 || m.la[6] == 255 || m.la[5] == 255, "LEDs on a side without zones are dark");
     c.nt = 1000; c.nl = 100; CHECK(am_build(&m, &c, FW, FH) == -2, "too many LEDs refused");
     c.nt = 10; c.zt = 200; CHECK(am_build(&m, &c, FW, FH) == -2, "too many zones refused");
@@ -211,10 +219,10 @@ static void letterbox_test(void)
         int bar = y < FH * 12 / 100 || y >= FH * 88 / 100;                      /* 12 % black bars */
         for (int k = 0; k < 3; k++) frame[(y * FW + x) * 3 + k] = bar ? 3 : 600;
     }
-    int f = am_detect_bars(&c, frame, FW, FH, 30);
+    int f = am_detect_bars(&c, fetch, frame, FW, FH, 30);
     CHECK(f >= 100 && f <= 150, "bars found: %d per mille (12 %% expected)", f);
     for (int i = 0; i < FW * FH * 3; i++) frame[i] = 600;
-    CHECK(am_detect_bars(&c, frame, FW, FH, 30) == 0, "no bars in a bright picture");
+    CHECK(am_detect_bars(&c, fetch, frame, FW, FH, 30) == 0, "no bars in a bright picture");
     struct am_lb l = {0, 0, 0};
     CHECK(am_lb_update(&l, 120, 1000, 3000) == 0, "not at once");
     CHECK(am_lb_update(&l, 120, 3500, 3000) == 0, "still waiting");

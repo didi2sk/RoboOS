@@ -137,6 +137,7 @@ void kernel_main(void)
     pwm_boot();
     broker_boot();                       /* 0.179: /BROKER.TXT - built-in MQTT broker */
     pca_boot();                          /* 0.178: /PCA.TXT - PCA9685 servo / PWM board */
+    ambient_boot();                      /* 0.195: /AMBIENT.TXT - Ambilight from the camera */
     hue_boot();                          /* 0.162: /HUE.TXT - Hue lights for Alexa */                          /* 0.155: /PWM.TXT - PWM outputs come back at the level they had */                         /* 0.153: /LOCK.TXT - door access (before the alarm: its readers) */
     alarm_boot();
     intercom_prepare();                  /* 0.148: /INTERCOM.TXT - door voice on /door */

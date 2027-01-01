@@ -703,8 +703,10 @@ static void web_defaults_now(void);
 /* 0.116: settings from the web page take effect on the NEXT frame, also while the microscope / cam live run
  * (before, only the web preview's own loop applied them: brightness, contrast, saturation, hue, gamma and a
  * fixed exposure / gain stayed as they were until the camera was started again) */
+static int amb_run;                                       /* 0.195: the camera runs for the Ambilight (fixed exposure, 640x480) */
 static void apply_pending(void)
 {
+    if (amb_run) { web_defaults = 0; web_prep = 0; return; }   /* the Ambilight owns exposure / white balance meanwhile */
     if (web_defaults) { web_defaults = 0; web_defaults_now(); web_prep = 1; }
     if (!web_prep) return;
     web_prep = 0;
@@ -717,20 +719,26 @@ static void apply_pending(void)
     }
     ae_ok = 0;                                             /* auto parts settle again (ev changed etc.) */
 }
+/* offsets (in sensor pixels from the top left of a 2x2 square) of the B, G1, G2 and R pixel for the Bayer order */
+static void bayer_offsets(int *ob, int *og1, int *og2, int *orr)
+{
+    int ord = bayer >= 0 ? bayer : ((vga_mode == 0 || vga_mode >= 3) ? 1 : 0);
+    switch (ord) {
+    case 1:  *ob = 1;     *og1 = 0; *og2 = W + 1; *orr = W;     break;   /* GBRG */
+    case 2:  *ob = W;     *og1 = 0; *og2 = W + 1; *orr = 1;     break;   /* GRBG */
+    case 3:  *ob = W + 1; *og1 = 1; *og2 = W;     *orr = 0;     break;   /* RGGB */
+    default: *ob = 0;     *og1 = 1; *og2 = W;     *orr = W + 1; break;   /* BGGR */
+    }
+}
+
 /* white balance + exposure from a raw frame; sets the g_ values the renderers use */
 static void frame_stats(const u16 *f)
 {
     apply_pending();
 
     u32 orv = 0; u64 sr = 0, sg = 0, sb = 0; u32 cnt = 0;
-    int ord = bayer >= 0 ? bayer : ((vga_mode == 0 || vga_mode >= 3) ? 1 : 0);
     int ob, og1, og2, orr;
-    switch (ord) {
-    case 1:  ob = 1;     og1 = 0; og2 = W + 1; orr = W;     break;   /* GBRG */
-    case 2:  ob = W;     og1 = 0; og2 = W + 1; orr = 1;     break;   /* GRBG */
-    case 3:  ob = W + 1; og1 = 1; og2 = W;     orr = 0;     break;   /* RGGB */
-    default: ob = 0;     og1 = 1; og2 = W;     orr = W + 1; break;   /* BGGR */
-    }
+    bayer_offsets(&ob, &og1, &og2, &orr);
     for (int y = 0; y < H; y += 8) for (int x = 0; x < W; x += 8) {
         const u16 *p = f + y * W + x;
         orv |= p[0] | p[1] | p[W] | p[W + 1];
@@ -939,6 +947,7 @@ static int cfg_text(char *b)
 
 static void cfg_save(void)
 {
+    if (amb_run) return;                                   /* 0.195: the values in use are the Ambilight's, not the user's */
     char b[400]; int n = cfg_text(b);
     if (!fat_mounted() || fat_write_file("/CAM.TXT", b, (u32)n)) kprintf("(not saved: no SD card or write error)\n");
 }
@@ -1151,6 +1160,8 @@ static volatile int web_snap;
 static volatile u64 web_save_at;
 static u64 web_last;                                      /* core 0: time of the last served web picture */
 static int in_show, in_poll;
+static int ft_started;
+static u64 ft_wbuf = BUF_A;
 static u64 nocam_until;                                  /* no camera: web requests fail at once until then */
 static char last_photo[64];
 static volatile u32 fps_x10;
@@ -1215,13 +1226,143 @@ static int quiet_start(void)
     return 0;
 }
 
+
+/* ---- 0.195 Ambilight: the camera looks at the TV (src/ambient.c decides what to do with the frames) ----
+ * While it runs the camera is in the 640x480 mode with a FIXED exposure / gain / white balance. The user's own
+ * values (/CAM.TXT is never written meanwhile) come back when it stops. Other users of the camera hold it:
+ * amb_hold > 0 = the Ambilight stops (photo, doorbell, alarm video, microscope, cam live), and starts again at the
+ * next camera_poll once nobody holds it. Web pictures (/api/camera.jpg, the /ambient preview) are served from the
+ * Ambilight's own frames. */
+static int amb_hold;
+static u64 amb_retry, amb_last_frame;
+static int amb_started;
+static struct { int vga_mode, W, H, exp10, gain10, ev, wb, wbr, wbb, zm, flip; u32 gr, gb; } amb_sv;
+
+static void amb_teardown(void)
+{
+    if (!amb_run) return;
+    cam_stop();
+    vga_mode = amb_sv.vga_mode; W = amb_sv.W; H = amb_sv.H;
+    s_exp10 = amb_sv.exp10; s_gain10 = amb_sv.gain10; s_ev = amb_sv.ev; s_wb = amb_sv.wb; s_wbr = amb_sv.wbr; s_wbb = amb_sv.wbb;
+    zm10 = amb_sv.zm; s_flip = amb_sv.flip; gr_cur = amb_sv.gr; gb_cur = amb_sv.gb;
+    amb_run = 0;
+    prep();
+}
+
+static void amb_hold_on(void) { amb_hold++; if (amb_run) { amb_teardown(); ambient_cam_status(0, "paused (the camera is needed)"); } }
+static void amb_hold_off(void) { if (amb_hold > 0) amb_hold--; }
+
+static void amb_push(void)                                /* new exposure / gain from the Ambilight settings */
+{
+    int mode, e, g, wr, wb;
+    ambient_cam_params(&mode, &e, &g, &wr, &wb);
+    s_exp10 = e; s_gain10 = g; s_wb = 2; s_wbr = wr; s_wbb = wb;
+    gr_cur = (u32)wr * 256 / 100; gb_cur = (u32)wb * 256 / 100;
+    if (!streaming) return;
+    ae_exp = s_exp10 * 1000 / LINE_US10; if (ae_exp > ae_maxl) ae_exp = ae_maxl; if (ae_exp < 2) ae_exp = 2;
+    ae_gain = s_gain10 * 16 / 10;
+    sensor_exposure();
+}
+void camera_ambient_push(void) { if (amb_run) amb_push(); }
+int  camera_ambient_running(void) { return amb_run; }
+
+static int amb_setup(void)
+{
+    int mode, e, g, wr, wb;
+    ambient_cam_params(&mode, &e, &g, &wr, &wb);
+    if (streaming) cam_stop();
+    amb_sv.vga_mode = vga_mode; amb_sv.W = W; amb_sv.H = H; amb_sv.exp10 = s_exp10; amb_sv.gain10 = s_gain10; amb_sv.ev = s_ev;
+    amb_sv.wb = s_wb; amb_sv.wbr = s_wbr; amb_sv.wbb = s_wbb; amb_sv.zm = zm10; amb_sv.flip = s_flip; amb_sv.gr = gr_cur; amb_sv.gb = gb_cur;
+    vga_mode = mode ? 0 : 1; W = mode ? 1296 : 640; H = mode ? 972 : 480;      /* mode 1 = the 1296x972 fallback */
+    zm10 = 10; s_flip = 0;
+    amb_run = 1;                                           /* from here cfg_save / apply_pending leave the values alone */
+    amb_push();
+    prep();
+    int t = trace; trace = 0; test_pattern = 0;
+    int r = cam_start();
+    trace = t;
+    if (r) { amb_teardown(); return -1; }
+    ae_begin();                                            /* sets the fixed exposure + gain in the sensor */
+    amb_started = 0; ft_started = 0;
+    amb_last_frame = timer_us();
+    web_stream = 0;
+    ambient_cam_status(1, 0);
+    return 0;
+}
+
+/* one frame if ready, never waits (next_frame() polls until it gets one) */
+static u16 *frame_try(void)
+{
+    if (fake) {
+        static u64 t;
+        if (timer_us() - t < 30000) return 0;
+        t = timer_us();
+        return fake_frame();
+    }
+    u32 is = ur(0x104), st = ur(0x004);
+    if (st) sta_or |= st;
+    if (st & 0x1B6FCu) uw(0x004, st & 0x1B6FCu);
+    if (is) uw(0x104, is);
+    int fe = (is & 2) || (st & (1u << 15));
+    if (is & 1) {
+        n_fs++; ft_started = 1;
+        u32 wp = ur(0x11C) & 0x3FFFFFFFu;
+        ft_wbuf = (wp >= (u32)BUF_B && wp < (u32)BUF_B + 0x1000000u) ? BUF_B : BUF_A;
+        set_buf(ft_wbuf == BUF_A ? BUF_B : BUF_A);
+        if (fe) return 0;
+    }
+    if (fe && ft_started) {
+        n_fe++; ft_started = 0;
+        cur_buf = ft_wbuf == BUF_B;
+        dcache_clean_inval((void *)ft_wbuf, FRAME_BYTES);
+        return (u16 *)ft_wbuf;
+    }
+    return 0;
+}
+
+/* called from camera_poll (core 0, in_poll set): 1 = the Ambilight owns the camera now */
+static int amb_tick(void)
+{
+    if (!ambient_cam_wanted()) { if (amb_run) { amb_teardown(); ambient_cam_status(0, 0); } return 0; }
+    if (amb_hold || in_show) return 0;
+    u64 now = timer_us();
+    if (!amb_run) {
+        if (now < amb_retry) return 0;
+        if (!fake && !sensor && !detect(0)) { amb_retry = now + 10000000ULL; ambient_cam_status(0, "no camera found"); return 0; }
+        if (amb_setup()) { amb_retry = now + 10000000ULL; ambient_cam_status(0, "the camera did not start"); return 0; }
+    }
+    u16 *f = frame_try();
+    if (!f) {
+        if (now - amb_last_frame > 3000000ULL) {             /* no picture for 3 s: stop, try again later */
+            amb_teardown(); amb_retry = now + 10000000ULL;
+            ambient_cam_status(0, "no picture from the camera");
+        }
+        return 1;
+    }
+    amb_last_frame = now;
+    if (ambient_cam_due(now)) {
+        int off[4]; bayer_offsets(&off[0], &off[1], &off[2], &off[3]);
+        ambient_cam_frame(f, W, H, off);
+    }
+    if (__atomic_load_n(&web_req, __ATOMIC_ACQUIRE) != web_done || web_snap) {   /* a web picture: the same frame */
+        process_frame(f);
+        web_last = now;
+        if (web_snap) {
+            web_snap = 0;
+            if (save_jpeg(0, last_photo) <= 0) { const char *x = "(not saved)"; int i = 0; while (x[i]) { last_photo[i] = x[i]; i++; } last_photo[i] = 0; }
+        }
+        web_publish();
+    }
+    return 1;
+}
+
 /* 0.105: one photo now - to the card (save) and / or to MQTT <base>/camera (send). 0 ok, -1 no camera,
  * -3 no frame, -4 the camera is busy (cam live), -5 MQTT not connected, -6 the last photo still going out */
 #define MQTT_JPG 0x14800000UL
 static volatile int mqtt_snap;
 void camera_mqtt_request(void) { mqtt_snap = 1; }
 
-int camera_take(int save, int send, char *name_out)
+static int camera_take_(int save, int send, char *name_out)
 {
     if (in_show || in_poll) return -4;
     in_poll = 1;
@@ -1248,6 +1389,15 @@ int camera_take(int save, int send, char *name_out)
     }
 out:
     in_poll = 0;
+    return r;
+}
+
+int camera_take(int save, int send, char *name_out)
+{
+    if (in_show || in_poll) return -4;
+    amb_hold_on();                                         /* 0.195: the photo / doorbell goes first, the Ambilight waits */
+    int r = camera_take_(save, send, name_out);
+    amb_hold_off();
     return r;
 }
 
@@ -1283,7 +1433,8 @@ int camera_clip_busy(void) { return clip_on; }
 static void clip_step(void)
 {
     if (clip_on == 1) {
-        if (!streaming && quiet_start()) { clip_on = 0; kprintf("\n[CAM] video: no camera\n"); return; }
+        amb_hold_on();                                       /* 0.195: the alarm video goes first (released when it ends) */
+        if (!streaming && quiet_start()) { clip_on = 0; amb_hold_off(); kprintf("\n[CAM] video: no camera\n"); return; }
         rec_start();
         clip_end = timer_us() + (u64)clip_secs * 1000000ULL;
         clip_on = 2;
@@ -1301,6 +1452,7 @@ static void clip_step(void)
         con_color(COL_CYAN); kprintf("\n[CAM] "); con_color(COL_DEFAULT);
         rec_save(clip_name);
         clip_on = 0;
+        amb_hold_off();
     }
 }
 
@@ -1316,6 +1468,7 @@ void camera_poll(void)
     in_poll = 1;
     if (!cfg_loaded) cfg_load();
     if (clip_on) { clip_step(); in_poll = 0; return; }
+    if (amb_tick()) { in_poll = 0; return; }                /* 0.195 Ambilight */
     if (web_defaults) { web_save_at = timer_us() + 100000; }
     apply_pending();
     if (web_save_at && timer_us() >= web_save_at) { web_save_at = 0; cfg_save(); }
@@ -1559,7 +1712,7 @@ static u16 *micro_mode_start(int mm, int *err)
     return f;
 }
 
-void camera_microscope(void)
+static void camera_microscope_(void)
 {
     if (!fb_ready() || fb_width() < 320) { kprintf("the microscope needs the HDMI screen\n"); return; }
     if (clip_on) { kprintf("the camera is recording an alarm video - try again in a moment\n"); return; }
@@ -1715,9 +1868,18 @@ void camera_microscope(void)
 static void show_(int live, int save, const char *file);
 static void show(int live, int save, const char *file)
 {
+    amb_hold_on();
     in_show = 1;
     show_(live, save, file);
     in_show = 0;
+    amb_hold_off();
+}
+
+void camera_microscope(void)
+{
+    amb_hold_on();
+    camera_microscope_();
+    amb_hold_off();
 }
 
 static void show_(int live, int save, const char *file)
@@ -1812,6 +1974,7 @@ static void show_(int live, int save, const char *file)
 void camera_cmd(int argc, char **argv)
 {
     const char *a = argc > 1 ? argv[1] : "";
+    if (amb_run) { kprintf("the Ambilight is using the camera - 'ambient off' first\n"); return; }
     if (!*a) {
         kprintf("camera on the CSI cable: power %s, I2C0 on GPIO44/45\n",
                 board_type() == 0x12 ? "GPIO40" : "firmware expander pin 5");

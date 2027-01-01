@@ -114,11 +114,12 @@ int am_build(struct am_map *m, const struct am_cfg *c, int w, int h)
     static const int zside[4] = { 0, 2, 3, 1 };           /* clockwise side -> zone side */
     static const int rev[4] = { 0, 0, 1, 1 };             /* zones are stored L->R / T->B: reversed on bottom and left */
     int p = 0;
-    static unsigned char la[AM_MAXLED], lb[AM_MAXLED], lw[AM_MAXLED];
+    static unsigned char la[AM_MAXLED], lb[AM_MAXLED], lw[AM_MAXLED], lsd[AM_MAXLED];
     for (int k = 0; k < 4 && nl > 0; k++) {
         int s = c->ccw ? ((c->start - 1 - k) % 4 + 4) % 4 : (c->start + k) % 4;
         int n = nled[s], zs = zside[s], nzone = zn[zs];
         for (int j = 0; j < n; j++, p++) {
+            lsd[p] = (unsigned char)s;
             int jj = c->ccw ? n - 1 - j : j;               /* index in the clockwise direction */
             if (nzone <= 0) { la[p] = 255; lb[p] = 255; lw[p] = 0; continue; }
             int jn = rev[s] ? n - 1 - jj : jj;             /* zones are stored L->R / T->B: reversed on bottom and left */
@@ -131,19 +132,20 @@ int am_build(struct am_map *m, const struct am_cfg *c, int w, int h)
     int off = nl ? ((c->offset % nl) + nl) % nl : 0;
     for (int i = 0; i < nl; i++) {
         int q = ((i - off) % nl + nl) % nl;
-        m->la[i] = la[q]; m->lb[i] = lb[q]; m->lw[i] = lw[q];
+        m->la[i] = la[q]; m->lb[i] = lb[q]; m->lw[i] = lw[q]; m->ls[i] = lsd[q];
     }
     return 0;
 }
 
 /* ---- per frame ---- */
 
-void am_sample(const struct am_map *m, const unsigned short *rgb, int zc[AM_MAXZ][3])
+void am_sample(const struct am_map *m, am_px_fn px, void *ctx, int zc[AM_MAXZ][3])
 {
     for (int z = 0; z < m->nz; z++) {
         int s[3] = { 0, 0, 0 };
         for (int k = 0; k < AM_SAMP; k++) {
-            const unsigned short *q = rgb + ((int)m->sy[z * AM_SAMP + k] * m->w + m->sx[z * AM_SAMP + k]) * 3;
+            int q[3];
+            px(ctx, m->sx[z * AM_SAMP + k], m->sy[z * AM_SAMP + k], q);
             s[0] += q[0]; s[1] += q[1]; s[2] += q[2];
         }
         for (int c = 0; c < 3; c++) zc[z][c] = s[c] * 16 / AM_SAMP;     /* 0-16368 */
@@ -204,7 +206,7 @@ void am_leds(const struct am_map *m, unsigned char zrgb[AM_MAXZ][3], unsigned ch
 
 /* ---- letterbox ---- */
 
-int am_detect_bars(const struct am_cfg *c, const unsigned short *rgb, int w, int h, int thr)
+int am_detect_bars(const struct am_cfg *c, am_px_fn fn, void *ctx, int w, int h, int thr)
 {
     struct am_cfg t = *c;
     struct am_map mm;                                      /* only the helpers of the patch are needed */
@@ -219,7 +221,8 @@ int am_detect_bars(const struct am_cfg *c, const unsigned short *rgb, int w, int
                 int x, y; unsigned short px, py;
                 patch(&t, u, v, &x, &y);
                 to_px(&mm, x, y, &px, &py);
-                const unsigned short *q = rgb + ((int)py * w + px) * 3;
+                int q[3];
+                fn(ctx, px, py, q);
                 sum += (54 * q[0] + 183 * q[1] + 19 * q[2]) >> 8;
             }
             if (sum / 5 > thr) break;

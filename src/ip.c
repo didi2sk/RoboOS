@@ -444,6 +444,7 @@ void ip_poll(int notify)
     http_cam_tick();
     ntp_tick();
     broker_poll(net_ready());                            /* 0.179: the built-in MQTT broker */
+    ambient_poll1(net_ready());                          /* 0.195: Ambilight colours to WLED */
     mqtt_poll(net_ready());
     pco_poll(net_ready());
     hue_poll1(!ip4_addr_isany_val(*netif_ip4_addr(&nif)) && netif_is_link_up(&nif));

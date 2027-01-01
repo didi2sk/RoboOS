@@ -31,11 +31,14 @@ struct am_cfg {
     int lb_top, lb_bot;           /* letterbox: TV height cut at the top / bottom, per mille (0-400) */
 };
 
+/* pixel of the small linear frame (w x h given to am_build): rgb[0..2] 10-bit linear light */
+typedef void (*am_px_fn)(void *ctx, int x, int y, int *rgb);
+
 struct am_map {
     int w, h, nz, nleds;
     int zbase[4], zn[4];          /* zone id of the first zone of top / left / right / bottom, count */
     unsigned short sx[AM_MAXZ * AM_SAMP], sy[AM_MAXZ * AM_SAMP];
-    unsigned char la[AM_MAXLED], lb[AM_MAXLED], lw[AM_MAXLED];   /* LED: zone a, zone b, weight of b (0-255); la 255 = dark */
+    unsigned char la[AM_MAXLED], lb[AM_MAXLED], lw[AM_MAXLED], ls[AM_MAXLED];   /* LED: zone a, zone b, weight of b (0-255); la 255 = dark; ls = side 0 top 1 right 2 bottom 3 left */
 };
 
 struct am_state {
@@ -52,13 +55,13 @@ struct am_lb {                    /* letterbox follower: changes only after the 
 void am_defaults(struct am_cfg *c);
 /* 0 = ok, -1 bad numbers, -2 too many zones / LEDs */
 int  am_build(struct am_map *m, const struct am_cfg *c, int w, int h);
-void am_sample(const struct am_map *m, const unsigned short *rgb, int zc[AM_MAXZ][3]);
+void am_sample(const struct am_map *m, am_px_fn px, void *ctx, int zc[AM_MAXZ][3]);
 /* smoothing + colour corrections + black threshold + gamma: zone colours 8-bit */
 void am_step(struct am_state *st, const struct am_cfg *c, const struct am_map *m,
              int zc[AM_MAXZ][3], unsigned char zrgb[AM_MAXZ][3]);
 void am_leds(const struct am_map *m, unsigned char zrgb[AM_MAXZ][3], unsigned char *led);
 /* letterbox: black bars at the top and bottom of the TV picture in per mille of its height (0 = none) */
-int  am_detect_bars(const struct am_cfg *c, const unsigned short *rgb, int w, int h, int thr);
+int  am_detect_bars(const struct am_cfg *c, am_px_fn px, void *ctx, int w, int h, int thr);
 int  am_lb_update(struct am_lb *l, int found, unsigned int now_ms, unsigned int delay_ms);
 /* one DNRGB packet starting at LED *next; returns its length, 0 when everything was sent */
 int  am_dnrgb(unsigned char *out, int max, int timeout_s, const unsigned char *led, int nleds, int *next);
