@@ -515,7 +515,11 @@ void ambient_power(int on);
 int  ambient_is_on(void);
 void ambient_wb_learn(void);
 int  ambient_led_colours(unsigned char *out, int max);
+int  ambient_json(char *b, int max);                    /* core 1: the state for /api/ambient (needs max >= 2600) */
+void ambient_info(char *b, int max);
+void ambient_test_request(int start);
 extern const char camera_page[];
+extern const char ambient_page[];
 extern const char files_page[];                /* filespage.c: GET /files, /microscope (0.117) */
 int  files_request(int type, const char *path); /* core 1: 1 list, 2 read, 3 delete; 0 ok, -1 busy, -2 bad path */
 int  files_take(const u8 **p, u32 *len, int *type, int *err);

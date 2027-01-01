@@ -45,6 +45,9 @@ static int cam_ok;
 static const char *cam_err = "";
 static int last_bars;
 static int zone_y[4];                               /* mean level of the four sides (status) */
+static unsigned char zcol[AM_MAXZ][3];              /* zone colours of the last frame (web preview) */
+static volatile u64 web_at;                         /* a page looked: keep the camera running for the preview */
+static volatile int test_req, test_stop, busy;
 
 /* ---------------- settings ---------------- */
 
@@ -253,7 +256,7 @@ void ambient_boot(void)
 
 /* ---------------- camera side (core 0) ---------------- */
 
-int ambient_cam_wanted(void) { return on; }
+int ambient_cam_wanted(void) { return on || (web_at && timer_us() - web_at < 10000000ULL); }
 void ambient_cam_params(int *mode, int *e, int *g, int *r, int *b) { *mode = cam_mode; *e = expo10; *g = gain10; *r = wbr; *b = wbb; }
 int ambient_cam_due(u64 now) { return now - last_proc >= 1000000ULL / (u32)(fps > 0 ? fps : 30); }
 void ambient_cam_status(int ok, const char *err) { cam_ok = ok; cam_err = err ? err : ""; if (!ok) frames = 0; }
@@ -317,6 +320,7 @@ void ambient_cam_frame(const u16 *raw, int w, int h, const int off[4])
         zc[z][0] = r > 16383 ? 16383 : r; zc[z][2] = b > 16383 ? 16383 : b;
     }
     am_step(&ST, &C, &M, zc, zr);
+    memcpy(zcol, zr, (size_t)M.nz * 3);
     for (int s = 0; s < 4; s++) {                       /* mean level per side (status) */
         int sum = 0;
         for (int z = 0; z < M.zn[s]; z++) sum += (zr[M.zbase[s] + z][0] + zr[M.zbase[s] + z][1] + zr[M.zbase[s] + z][2]) / 3;
@@ -396,10 +400,14 @@ void ambient_poll1(int net_up)
 
 /* ---------------- core 0: saving + test ---------------- */
 
+static void run_test(void);
 void ambient_poll(void)
 {
     if (cfg_dirty && save_at && timer_us() >= save_at) { cfg_dirty = 0; save_at = 0; save(); }
+    if (test_req && !busy && !io_held()) { test_req = 0; busy = 1; run_test(); busy = 0; }
 }
+
+void ambient_test_request(int start) { if (start) test_req = 1; else { test_req = 0; test_stop = 1; } }
 
 static void test_fill(unsigned char *d, int n, int side, int r, int g, int b)
 {
@@ -412,12 +420,13 @@ static void test_fill(unsigned char *d, int n, int side, int r, int g, int b)
 static int wait_ms(int ms)                              /* 1 = a key stops the test */
 {
     u64 end = timer_us() + (u64)ms * 1000;
-    while (timer_us() < end) { if (con_break()) return 1; }
+    while (timer_us() < end) { if (con_break() || test_stop) { test_stop = 0; return 1; } }
     return 0;
 }
 
 static void run_test(void)
 {
+    test_stop = 0;
     if (!ip_set) { kprintf("set the WLED address first: ambient ip <address>\n"); return; }
     if (am_build(&M, &C, 320, 240)) { kprintf("bad LED / zone numbers\n"); return; }
     int n = M.nleds;
@@ -444,6 +453,68 @@ out:
     testing = 0;
     map_dirty = 1;
     kprintf("test done\n");
+}
+
+/* ---------------- web / status ---------------- */
+
+static const char hexd[] = "0123456789abcdef";
+static void put_hex3(char *b, int *n, const unsigned char *c) { for (int i = 0; i < 3; i++) { b[(*n)++] = hexd[c[i] >> 4]; b[(*n)++] = hexd[c[i] & 15]; } }
+static void jkv(char *b, int *n, const char *k, int v) { b[(*n)++] = ','; b[(*n)++] = '"'; put_s(b, n, k); put_s(b, n, "\":"); put_i(b, n, v); }
+
+void ambient_info(char *b, int max)                      /* one line for the /status page */
+{
+    int n = 0;
+    if (!on) { put_s(b, &n, "'ambient on'"); b[n] = 0; return; }
+    put_i(b, &n, (int)(fps_x10 / 10)); put_s(b, &n, " fps, ");
+    put_s(b, &n, cam_ok ? "camera ok" : *cam_err ? cam_err : "camera starting");
+    if (!ip_set) put_s(b, &n, ", WLED address missing");
+    if (n > max - 1) n = max - 1;
+    b[n] = 0;
+}
+
+int ambient_json(char *b, int max)
+{
+    web_at = timer_us();
+    int n = 0;
+    if (max < 2600) { b[0] = 0; return 0; }
+    put_s(b, &n, "{\"on\":"); put_s(b, &n, on ? "true" : "false");
+    put_s(b, &n, ",\"camera\":\""); put_s(b, &n, camera_ambient_running() ? (cam_ok ? "running" : "starting") : (*cam_err ? cam_err : "not running")); put_s(b, &n, "\"");
+    put_s(b, &n, ",\"testing\":"); put_s(b, &n, testing ? "true" : "false");
+    put_s(b, &n, ",\"ip\":\""); if (ip_set) ip_text(b, &n); put_s(b, &n, "\"");
+    jkv(b, &n, "port", port); jkv(b, &n, "timeout", timeout_s); jkv(b, &n, "fps", fps);
+    jkv(b, &n, "fps_now", (int)fps_x10); jkv(b, &n, "calc_us", (int)calc_us); jkv(b, &n, "sent", (int)pk_sent); jkv(b, &n, "errors", (int)pk_err);
+    jkv(b, &n, "nt", C.nt); jkv(b, &n, "nl", C.nl); jkv(b, &n, "nr", C.nr); jkv(b, &n, "nb", C.nb);
+    jkv(b, &n, "zt", C.zt); jkv(b, &n, "zl", C.zl); jkv(b, &n, "zr", C.zr); jkv(b, &n, "zb", C.zb);
+    jkv(b, &n, "start", C.start); jkv(b, &n, "ccw", C.ccw); jkv(b, &n, "offset", C.offset); jkv(b, &n, "depth", C.depth);
+    jkv(b, &n, "sat", C.sat); jkv(b, &n, "bri", C.bri); jkv(b, &n, "r", C.cr); jkv(b, &n, "g", C.cg); jkv(b, &n, "b", C.cb);
+    jkv(b, &n, "smooth", C.smooth); jkv(b, &n, "black", C.black);
+    jkv(b, &n, "letterbox", lb_on); jkv(b, &n, "lb_delay", lb_delay); jkv(b, &n, "lb_thr", lb_thr); jkv(b, &n, "bars", LB.cur);
+    jkv(b, &n, "exposure10", expo10); jkv(b, &n, "gain10", gain10); jkv(b, &n, "wbr", wbr); jkv(b, &n, "wbb", wbb); jkv(b, &n, "blc", blc); jkv(b, &n, "mode", cam_mode);
+    put_s(b, &n, ",\"pts\":[");
+    for (int i = 0; i < 8; i++) { if (i) b[n++] = ','; put_i(b, &n, C.pt[i][0]); b[n++] = ','; put_i(b, &n, C.pt[i][1]); }
+    b[n++] = ']';
+    int nz = map_ok ? M.nz : 0;
+    if (nz > 0 && n + nz * 20 + 400 < max) {            /* centre of every zone in the picture + its colour */
+        put_s(b, &n, ",\"zpts\":[");
+        for (int z = 0; z < nz; z++) {
+            if (z) b[n++] = ',';
+            put_i(b, &n, M.sx[z * AM_SAMP + 4] * 10000 / (map_w > 1 ? map_w - 1 : 1)); b[n++] = ',';
+            put_i(b, &n, M.sy[z * AM_SAMP + 4] * 10000 / (map_h > 1 ? map_h - 1 : 1));
+        }
+        put_s(b, &n, "],\"zcol\":\"");
+        for (int z = 0; z < nz; z++) put_hex3(b, &n, zcol[z]);
+        b[n++] = '"';
+    }
+    static unsigned char lc[AM_MAXLED * 3];
+    int nl = ambient_led_colours(lc, AM_MAXLED);
+    if (nl > 0 && n + 100 * 6 + 60 < max) {             /* the strip, at most 100 samples */
+        int step = (nl + 99) / 100, cnt = 0;
+        put_s(b, &n, ",\"leds\":"); put_i(b, &n, nl); put_s(b, &n, ",\"lcol\":\"");
+        for (int i = 0; i < nl && cnt < 100; i += step, cnt++) put_hex3(b, &n, lc + i * 3);
+        b[n++] = '"';
+    }
+    b[n++] = '}'; b[n++] = '\n'; b[n] = 0;
+    return n;
 }
 
 /* ---------------- shell ---------------- */
@@ -503,7 +574,7 @@ void ambient_cmd(int argc, char **argv)
         return;
     }
     if (!strcmp(a, "wb")) { wb_learn = 1; kprintf("show a white or grey picture on the TV: the white balance is taken from the next frame\n"); return; }
-    if (!strcmp(a, "test")) { run_test(); return; }
+    if (!strcmp(a, "test")) { if (busy) return; busy = 1; run_test(); busy = 0; return; }
     if (!strcmp(a, "set") && argc > 3) {
         int r = ambient_set(argv[2], argv[3]);
         kprintf(r == 0 ? "ok\n" : r == -1 ? "bad value\n" : "unknown key\n");

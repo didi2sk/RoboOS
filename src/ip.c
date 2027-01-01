@@ -734,6 +734,7 @@ static int build_home(char *dst, int max)
     card("/lock", "Door access", "open the door, users with codes and cards, who came and when");
     card("/pins", "Pins", "the 40-pin header: what every pin does, who uses it, switch outputs");
     { char mb[160]; if (modem_info(mb, sizeof(mb))) card("/sms", "SMS", "texts received by the modem, send a text"); card("/modem", "Modem", "allowed numbers, test call, LTE data"); }
+    card("/ambient", "Ambilight", "TV colours from the camera to WLED: calibration, colours, test");
     card("/pca", "Servos / PWM", "PCA9685 board: 16 channels, servo angles and LED dimming");
     card("/hue", "Alexa lights", "Philips Hue emulation: outputs and dimmers as lights for Alexa");
     card("/camera", "Camera", "live picture, photo, exposure, colours, IR light");
@@ -1224,6 +1225,10 @@ static int http_try(struct tcp_pcb *pcb, struct http_conn *c)
     } else if (!strcmp(path, "/sms")) {                  /* 0.188: SMS inbox + send (the modem) */
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                      sms_page, (u32)strlen(sms_page));
+        return 3;
+    } else if (!strcmp(path, "/ambient")) {              /* 0.195: Ambilight calibration + settings */
+        stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                     ambient_page, (u32)strlen(ambient_page));
         return 3;
     } else if (!strcmp(path, "/pca")) {                  /* 0.178: PCA9685 servo / PWM board */
         stream_setup(c, "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
