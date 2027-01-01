@@ -517,6 +517,37 @@ int ambient_json(char *b, int max)
     return n;
 }
 
+/* ---------------- MQTT / Home Assistant (core 1 calls these from mqtt.c) ---------------- */
+
+static int mq_on = -1, mq_bri = -1;                       /* last published */
+
+void ambient_mqtt_resend(void) { mq_on = mq_bri = -1; }
+
+/* <base>/set/ambient: ON / OFF / 1 / 0 ; <base>/set/ambient/brightness: 0-100 (percent of the picture's own brightness) */
+void ambient_mqtt_cmd(int brightness, const char *p, int plen)
+{
+    char t[12]; int n = 0;
+    while (n < plen && n < 11 && p[n] > ' ') { t[n] = p[n]; n++; }
+    t[n] = 0;
+    if (brightness) { ambient_set("bri", t); return; }
+    if (!strcmp(t, "ON") || !strcmp(t, "on") || !strcmp(t, "1")) ambient_power(1);
+    else if (!strcmp(t, "OFF") || !strcmp(t, "off") || !strcmp(t, "0")) ambient_power(0);
+}
+
+/* one changed value per call: <base>/ambient/state ON|OFF, <base>/ambient/brightness N (both retained) */
+int ambient_mqtt_next(char *sub, int smax, char *pl, int pmax)
+{
+    if (smax < 24 || pmax < 8) return 0;
+    int v = on ? 1 : 0, br = C.bri > 100 ? 100 : C.bri;
+    const char *a;
+    if (v != mq_on) { mq_on = v; a = "ambient/state"; int i = 0; while (a[i]) { sub[i] = a[i]; i++; } sub[i] = 0; const char *t = v ? "ON" : "OFF"; for (i = 0; t[i]; i++) pl[i] = t[i]; pl[i] = 0; return 1; }
+    if (br != mq_bri) {
+        mq_bri = br; a = "ambient/brightness"; int i = 0; while (a[i]) { sub[i] = a[i]; i++; } sub[i] = 0;
+        int n = 0; put_i(pl, &n, br); pl[n] = 0; return 1;
+    }
+    return 0;
+}
+
 /* ---------------- shell ---------------- */
 
 static void status(void)

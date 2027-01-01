@@ -518,6 +518,9 @@ int  ambient_led_colours(unsigned char *out, int max);
 int  ambient_json(char *b, int max);                    /* core 1: the state for /api/ambient (needs max >= 2600) */
 void ambient_info(char *b, int max);
 void ambient_test_request(int start);
+void ambient_mqtt_cmd(int brightness, const char *p, int plen);
+int  ambient_mqtt_next(char *sub, int smax, char *pl, int pmax);   /* 1 = a message to publish (retained) */
+void ambient_mqtt_resend(void);
 extern const char camera_page[];
 extern const char ambient_page[];
 extern const char files_page[];                /* filespage.c: GET /files, /microscope (0.117) */

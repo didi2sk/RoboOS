@@ -78,4 +78,98 @@ run = [s for s in sides if len(s[0]) == 1 and s[1][s[0][0]] == (255, 255, 255)]
 seen = sorted(set(s[0][0] for s in run))
 check(len(seen) >= 20, "running LED passes %d of 25 LEDs" % len(seen))
 print(log[log.find("Ambilight:"):][:1800] if "Ambilight:" in log else "(no status in the log)")
+
+# ---- phase 2: MQTT through the board's own broker (Home Assistant discovery, ON / OFF / brightness) ----
+def mqtt_client():
+    def rl(n):
+        out = bytearray([(n & 127) | (128 if n > 127 else 0)])
+        if n > 127: out.append(n >> 7)
+        return bytes(out)
+    cid = b"tester"
+    body = b"\x00\x04MQTT\x04\x02\x00\x3c" + len(cid).to_bytes(2, "big") + cid
+    for _ in range(60):                       # QEMU accepts the host side at once; the board's broker may not be up yet
+        try:
+            c = socket.create_connection(("127.0.0.1", 18830), timeout=3)
+            c.sendall(b"\x10" + rl(len(body)) + body)
+            c.settimeout(3)
+            if c.recv(4)[:1] == b"\x20":
+                c.sendall(b"\x82" + rl(6) + b"\x00\x01\x00\x01#\x00")
+                return c
+            c.close()
+        except OSError: pass
+        time.sleep(1)
+    return None
+def mq_pub(c, topic, payload):
+    t = topic.encode(); body = len(t).to_bytes(2, "big") + t + payload.encode()
+    c.sendall(b"\x30" + (bytes([len(body)]) if len(body) < 128 else bytes([(len(body) & 127) | 128, len(body) >> 7])) + body)
+msgs = []
+def mq_reader(c):
+    buf = b""
+    c.settimeout(1)
+    while True:
+        try: d = c.recv(4096)
+        except socket.timeout: continue
+        except OSError: return
+        if not d: return
+        buf += d
+        while len(buf) >= 2:
+            i = 1; n = 0; sh = 0
+            while i < len(buf):
+                b = buf[i]; n |= (b & 127) << sh; sh += 7; i += 1
+                if not b & 128: break
+            else: break
+            if len(buf) < i + n: break
+            pkt = buf[i:i + n]; typ = buf[0] >> 4; buf = buf[i + n:]
+            if typ == 3:
+                tl = int.from_bytes(pkt[:2], "big"); msgs.append((time.time(), pkt[2:2 + tl].decode(errors="replace"), pkt[2 + tl:].decode(errors="replace")))
+def find(pat, since=0):
+    return [m for m in msgs if pat in m[1] and m[0] >= since]
+pk.clear(); msgs.clear()
+cmds2 = ["cam test on", "ambient set blc 0", "ambient set exposure 16", "ambient set gain 15.9", "ambient ip 10.0.2.2", "broker on", "mqtt broker local", "~55"]
+proc = subprocess.Popen([sys.executable, os.path.join(here, "qemu_net_test.py"), kernel, sd] + cmds2, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+cl = mqtt_client()
+if not cl: check(False, "MQTT: could not connect to the board's broker")
+else:
+    threading.Thread(target=mq_reader, args=(cl,), daemon=True).start()
+    for _ in range(40):
+        if find("/ambient/config"): break
+        time.sleep(1)
+    if os.environ.get("DEBUG"): print("topics:", sorted(set(m[1] for m in msgs))[:40])
+    cfg = find("homeassistant/light/") and [m for m in msgs if m[1].startswith("homeassistant/light/") and m[1].endswith("/ambient/config")]
+    check(bool(cfg) and '"brightness_command_topic"' in cfg[0][2] and "set/ambient" in cfg[0][2], "MQTT: Home Assistant discovery of the Ambilight light")
+    base = cfg[0][2].split('"command_topic":"')[1].split("/set/ambient")[0] if cfg else "roboos/x"
+    st = [m for m in msgs if m[1] == base + "/ambient/state"]
+    check(bool(st) and st[-1][2] == "OFF", "MQTT: state OFF published (retained)")
+    t0 = time.time(); mq_pub(cl, base + "/set/ambient", "ON"); time.sleep(6)
+    check(any(m[2] == "ON" for m in find("/ambient/state", t0)), "MQTT: set ON -> state ON")
+    check(len([1 for t, d in pk if t > t0 + 2]) > 20, "MQTT: switching on makes the UDP packets flow (%d)" % len([1 for t, d in pk if t > t0 + 2]))
+    t1 = time.time(); mq_pub(cl, base + "/set/ambient/brightness", "60"); time.sleep(3)
+    check(any(m[2] == "60" for m in find("/ambient/brightness", t1)), "MQTT: brightness 60 -> state 60")
+    t2 = time.time(); mq_pub(cl, base + "/set/ambient", "OFF"); time.sleep(4)
+    check(any(m[2] == "OFF" for m in find("/ambient/state", t2)), "MQTT: set OFF -> state OFF")
+    check(len([1 for t, d in pk if t > t2 + 2.5]) == 0, "MQTT: OFF stops the packets")
+proc.terminate()
+subprocess.run(["pkill", "-f", "qemu-system-aarch64"])
+time.sleep(2)
+
+# ---- phase 3: sharing the camera - a doorbell photo and the microscope pause the Ambilight, then it comes back ----
+pk.clear(); marks.clear()
+H = {"Authorization": "Bearer tok12345"}
+cmds3 = ["cam test on", "ambient set blc 0", "ambient set exposure 16", "ambient set gain 15.9", "ambient ip 10.0.2.2", "http token tok12345", "http on", "doorbell on",
+         "ambient on", "~6", mark("F"), "@sh:curl -s -X POST -H 'Authorization: Bearer tok12345' http://127.0.0.1:18080/api/doorbell", "~14", mark("G"),
+         "microscope", "~6", mark("H"), "\x03", "~12", mark("I"), "ambient", "~1"]
+cmds3 = [c.replace("\\x03", "\x03") for c in cmds3]
+r = subprocess.run([sys.executable, os.path.join(here, "qemu_net_test.py"), kernel, sd] + cmds3, capture_output=True, text=True, timeout=240)
+log = r.stdout
+def gaps(a, b):
+    ts = [t for t, d in pk if marks[a] < t < marks[b]]
+    return max([y - x for x, y in zip(ts, ts[1:])] or [0]), len(ts)
+if not all(k in marks for k in "FGHI"):
+    check(False, "sharing test did not run (marks %s)" % sorted(marks))
+else:
+    g, n = gaps("F", "G")
+    check(n > 20 and g > 0.7, "doorbell photo: the Ambilight paused (longest gap %.1f s) and came back (%d packets in the 14 s)" % (g, n))
+    check(len([1 for t, d in pk if marks["G"] + 3 < t < marks["H"]]) == 0, "microscope running: no packets")
+    check(len([1 for t, d in pk if marks["H"] + 6 < t < marks["I"]]) > 20, "after the microscope the Ambilight is back (%d packets)" % len([1 for t, d in pk if marks["H"] + 6 < t < marks["I"]]))
+    check("camera: running" in log, "status after all of it: camera running")
 sys.exit(0 if ok else 1)

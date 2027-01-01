@@ -330,6 +330,25 @@ static void ha_pwm(void)
     pwm_mqtt_resend();
 }
 
+/* 0.195: the Ambilight as a dimmable light (on / off and brightness of the colours sent to WLED) */
+static void ha_ambient(void)
+{
+    char t[128], node[40];
+    int n = 0;
+    for (const char *s = net_name(); *s && n < 39; s++) node[n++] = (*s == '-' || *s == '.') ? '_' : *s;
+    node[n] = 0;
+    jn = 0;
+    ja("homeassistant/light/"); ja(node); ja("/ambient/config");
+    memcpy(t, js, (size_t)jn + 1);
+    jn = 0;
+    ja("{\"name\":\"Ambilight\",\"command_topic\":\""); ja(base); ja("/set/ambient\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"state_topic\":\""); ja(base);
+    ja("/ambient/state\",\"brightness_command_topic\":\""); ja(base); ja("/set/ambient/brightness\",\"brightness_state_topic\":\""); ja(base);
+    ja("/ambient/brightness\",\"brightness_scale\":100,\"on_command_type\":\"first\",\"unique_id\":\""); ja(node); ja("_ambient\"");
+    ha_dev(node);
+    publish_raw(t, js, jn, 1);
+    ambient_mqtt_resend();
+}
+
 /* 0.158: the LTE modem's GPS as a device tracker (latitude / longitude from the attributes of <base>/gps) */
 static void ha_gps(void)
 {
@@ -438,6 +457,7 @@ static void ha_discovery(void)
     ha_alarm();
     ha_lock();
     ha_pwm();
+    ha_ambient();
     ha_gps();
     ha_modem();
     alarm_mqtt_resend();
@@ -490,6 +510,8 @@ static void incoming(const char *t, int tl, const char *p, int pl)
         if (!sub[k] && k > 8) pwm_mqtt_cmd(pin, p, pl);
         return;
     }
+    if (!strcmp(sub, "set/ambient")) { ambient_mqtt_cmd(0, p, pl); return; }                 /* 0.195 Ambilight: ON / OFF */
+    if (!strcmp(sub, "set/ambient/brightness")) { ambient_mqtt_cmd(1, p, pl); return; }    /* 0-100 */
     if (!strncmp(sub, "set/pca/", 8)) {                   /* 0.178: PCA9685 channel: 0-100 / ON / OFF / angle:90 / us:1500 */
         int ch = 0, k = 8;
         while (sub[k] >= '0' && sub[k] <= '9' && ch < 100) ch = ch * 10 + (sub[k++] - '0');
@@ -696,7 +718,7 @@ void mqtt_poll(int have_ip)
         if (is_local()) { if (!broker_on()) { drop("the built-in broker was switched off", 0); return; } }
         else if (now - last_rx > (KEEPALIVE + KEEPALIVE / 2) * 1000000ULL) { drop("broker silent (keep-alive)", 1); return; }
         if (big_on) { big_pump(); return; }               /* the photo first */
-        if (rediscover) { rediscover = 0; if (discovery) { ha_camera(); ha_alarm(); ha_lock(); ha_pwm(); ha_gps(); ha_modem(); } alarm_mqtt_resend(); lock_mqtt_resend(); pwm_mqtt_resend(); }
+        if (rediscover) { rediscover = 0; if (discovery) { ha_camera(); ha_alarm(); ha_lock(); ha_pwm(); ha_ambient(); ha_gps(); ha_modem(); } alarm_mqtt_resend(); lock_mqtt_resend(); pwm_mqtt_resend(); }
         if (pcb && now - last_tx > (KEEPALIVE / 2) * 1000000ULL) { txn = 5; send_packet(0xC0); }   /* PINGREQ */
         if (interval > 0 && now >= next_state) { publish_state(); next_state = now + (u64)interval * 1000000; }
         { struct ble_th b; if (bt_ble_next(&b)) ble_publish(&b); }   /* Bluetooth thermometers, one per poll */
@@ -707,6 +729,7 @@ void mqtt_poll(int have_ip)
                    else if (lock_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
                    else if (pwm_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
                    else if (pca_mqtt_next(as, sizeof(as), ap, sizeof(ap))) publish(as, ap, 1);
+                   else if (ambient_mqtt_next(as, sizeof(as), ap, sizeof(ap))) publish(as, ap, 1);
                    else if (modem_gps_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt);
                    else if (modem_mqtt_next(as, sizeof(as), ap, sizeof(ap), &rt)) publish(as, ap, rt); }
         }
